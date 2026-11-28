@@ -109,6 +109,24 @@ $UI has "Нужен вход на сервер друзей" && step "lobby asks
 adb shell input keyevent 4; sleep 2
 [ -n "$(adb shell pidof $PKG)" ] && step "chess alive OK" || step "chess alive FAIL"
 
+# Шахматы → камера: превью с рамкой, кнопки «Белые» / «Чёрные» (без ключа Gemini — просит ключ).
+$UI tapscroll "Камера: лучший ход" && step "chess camera open OK" || step "chess camera open FAIL"
+for i in 1 2 3 4 5 6; do
+  sleep 2
+  $UI tap "While using the app" >/dev/null 2>&1 && break
+done
+sleep 6
+shot 16_chess_camera 2
+$UI has "Белые" && $UI has "Чёрные" && step "camera buttons OK" || step "camera buttons FAIL"
+$UI tap "Белые" >/dev/null; sleep 3
+shot 17_chess_camera_white 1
+$UI has "ключ Gemini" && step "camera asks key OK" || step "camera asks key FAIL"
+$UI tap "Как пользоваться" >/dev/null; sleep 2
+shot 18_chess_camera_help 1
+$UI tap "Понятно" >/dev/null; sleep 1
+adb shell input keyevent 4; sleep 2
+[ -n "$(adb shell pidof $PKG)" ] && step "camera alive OK" || step "camera alive FAIL"
+
 adb logcat -d -s AndroidRuntime:E flutter:E flutter:W > out/logcat.txt
 cat out/steps.txt
 grep -q FAIL out/steps.txt && exit 1 || exit 0

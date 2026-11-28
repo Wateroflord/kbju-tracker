@@ -408,7 +408,7 @@ class _CameraHintState extends State<CameraHint> with WidgetsBindingObserver {
   Widget build(BuildContext context) => Scaffold(
         backgroundColor: Colors.black,
         appBar: AppBar(
-          title: const Text('Камера: лучший ход'),
+          title: const Text('Камера'),
           actions: [
             if (_still != null && _phone)
               IconButton(icon: const Icon(Icons.videocam_outlined), tooltip: 'Вернуться к камере', onPressed: _busy ? null : _backToCamera),
@@ -509,7 +509,9 @@ class _CameraHintState extends State<CameraHint> with WidgetsBindingObserver {
     final s = _status ??
         (_ready
             ? 'Растяни рамку за углы точно по углам игрового поля и нажми «Белые» или «Чёрные» — за кого подсказать ход.'
-            : 'Камера нужна, чтобы увидеть доску.');
+            : _camError != null
+                ? 'Выбери фото доски — значок с картинками вверху.'
+                : 'Включаю камеру…');
     final TextStyle style = _best != null
         ? W.h2.copyWith(color: _green)
         : _problem
