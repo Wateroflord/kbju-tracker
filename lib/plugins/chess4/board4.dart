@@ -72,6 +72,7 @@ class Board4 extends StatelessWidget {
     this.lastTo,
     this.arrows = const [],
     this.onLongPress,
+    this.danger = const {},
   });
 
   final Pos pos;
@@ -80,6 +81,9 @@ class Board4 extends StatelessWidget {
   final Set<int> targets;
   final int? lastFrom, lastTo;
   final List<Arrow4> arrows;
+
+  /// Фигуры под ударом (красная рамка).
+  final Set<int> danger;
   final void Function(int square) onTap;
   final void Function(int square)? onLongPress;
 
@@ -141,6 +145,7 @@ class Board4 extends StatelessWidget {
                   lastFrom: lastFrom,
                   lastTo: lastTo,
                   checked: checked,
+                  danger: danger,
                   occupied: {for (final s in targets) if (pos.type[s] != empty) s},
                 ),
               ),
@@ -156,10 +161,10 @@ class Board4 extends StatelessWidget {
 }
 
 class _SquaresPainter extends CustomPainter {
-  _SquaresPainter({required this.bottom, this.selected, required this.targets, this.lastFrom, this.lastTo, required this.checked, required this.occupied});
+  _SquaresPainter({required this.bottom, this.selected, required this.targets, this.lastFrom, this.lastTo, required this.checked, required this.occupied, this.danger = const {}});
   final int bottom;
   final int? selected, lastFrom, lastTo;
-  final Set<int> targets, checked, occupied;
+  final Set<int> targets, checked, occupied, danger;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -178,6 +183,15 @@ class _SquaresPainter extends CustomPainter {
           rect,
           Paint()
             ..shader = RadialGradient(colors: [BoardColors.check, BoardColors.check.withValues(alpha: 0)]).createShader(rect),
+        );
+      }
+      if (danger.contains(s)) {
+        canvas.drawRect(
+          rect.deflate(cell * 0.04),
+          Paint()
+            ..color = const Color(0xCCFF3B30)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = cell * 0.07,
         );
       }
       if (targets.contains(s)) {

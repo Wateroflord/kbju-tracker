@@ -1,9 +1,13 @@
 import 'dart:math';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:kbju_tracker/plugins/chess4/app4.dart' show clockText;
 import 'package:kbju_tracker/plugins/chess4/board4.dart';
 import 'package:kbju_tracker/plugins/chess4/bot.dart';
+import 'package:kbju_tracker/plugins/chess4/puzzles4.dart';
+import 'package:kbju_tracker/plugins/chess4/review4.dart' show Mark4, classify;
 import 'package:kbju_tracker/plugins/chess4/rules.dart';
+import 'package:kbju_tracker/plugins/chess4/store4.dart' show newRating;
 
 Pos _empty(Mode4 mode) {
   final p = Pos(mode: mode);
@@ -247,6 +251,170 @@ void main() {
       // ignore: avoid_print
       print('${mode.name}: ${Pos.start(mode).moveName(r.move)} глубина ${r.depth}, узлов ${r.nodes}, ${sw.elapsedMilliseconds} мс');
       expect(sw.elapsedMilliseconds, lessThan(4000));
+    }
+  });
+
+  // ---------- разновидности, код позиции, запись партии ----------
+
+  test('Царь горы: король в центре — сразу победа, бот это видит', () {
+    final p = _empty(Mode4.ffa);
+    p.variant = Variant4.koth;
+    _put(p, 0, 7, empty, 0);
+    _put(p, 5, 6, king, red);
+    _put(p, 3, 0, king, blue);
+    p.turn = red;
+    p.rehash();
+    final r = bestMoveSync(p, red, const BotLevel('тест', 4, 1500, 0));
+    expect(centerSquares.contains(mTo(r.move)), isTrue, reason: p.moveName(r.move));
+    final g = Game4(p.copy());
+    g.play(mkMove(sqOf(5, 6), sqOf(6, 6)));
+    expect(g.over, isTrue);
+    expect(g.winners, [red]);
+    // В обычных шахматах тот же ход ничего не решает.
+    final q = p.copy()..variant = Variant4.classic;
+    final g2 = Game4(q);
+    g2.play(mkMove(sqOf(5, 6), sqOf(6, 6)));
+    expect(g2.over, isFalse);
+  });
+
+  test('Шахматы 960: слоны на разных цветах, король между ладьями, без рокировки', () {
+    for (var seed = 0; seed < 40; seed++) {
+      final back = shuffle960(seed);
+      final bishops = [for (var i = 0; i < 8; i++) if (back[i] == bishop) i];
+      expect(bishops.length, 2);
+      expect(bishops[0].isEven != bishops[1].isEven, isTrue);
+      final rooks = [for (var i = 0; i < 8; i++) if (back[i] == rook) i];
+      final k = back.indexOf(king);
+      expect(rooks.first < k && k < rooks.last, isTrue);
+      final p = Pos.start(Mode4.ffa, variant: Variant4.c960, seed: seed);
+      expect(p.castle, 0);
+      p.resetCastling();
+      expect(p.castle, 0);
+      for (var pl = 0; pl < 4; pl++) {
+        final moves = p.legalMoves(pl);
+        expect(moves, isNotEmpty);
+        expect(moves.any(mCastle), isFalse);
+      }
+    }
+  });
+
+  test('код позиции: туда и обратно', () {
+    final rnd = Random(7);
+    for (final mode in Mode4.values) {
+      final g = Game4.start(mode, variant: Variant4.koth);
+      for (var i = 0; i < 60 && !g.over; i++) {
+        final ms = g.pos.legalMoves();
+        if (ms.isEmpty) break;
+        g.play(ms[rnd.nextInt(ms.length)]);
+      }
+      final code = g.pos.toCode();
+      expect(code.startsWith('WC4POS:'), isTrue);
+      final back = Pos.fromCode('Смотри позицию: $code — что тут лучше?')!;
+      expect(_same(back, g.pos), isTrue);
+      expect(back.turn, g.pos.turn);
+      expect(back.mode, mode);
+      expect(back.variant, Variant4.koth);
+      expect(back.points.toList(), g.pos.points.toList());
+      expect(back.out, g.pos.out);
+      expect(back.toCode(), code);
+    }
+    expect(Pos.fromCode('просто текст'), isNull);
+    expect(Pos.fromCode('WC4POS:!!!'), isNull);
+  });
+
+  test('сдался / время вышло: запись партии повторяется', () {
+    final rnd = Random(3);
+    final g = Game4.start(Mode4.ffa);
+    for (var i = 0; i < 9; i++) {
+      final ms = g.pos.legalMoves();
+      g.play(ms[rnd.nextInt(ms.length)]);
+    }
+    final p = g.turn;
+    g.drop(p, timeout: true);
+    expect(g.pos.out[p], isTrue);
+    expect(isDrop(g.moves.last), isTrue);
+    expect(dropPlayer(g.moves.last), p);
+    expect(dropTimeout(g.moves.last), isTrue);
+    expect(g.turn, isNot(p));
+    g.drop(red == p ? yellow : red, timeout: false); // сдались не в свой ход
+    final again = replayGame(g.startCode, g.moves)!;
+    expect(again.pos.toCode(), g.pos.toCode());
+    expect(again.moves, g.moves);
+    // Отмена выбывания.
+    g.undo();
+    expect(g.pos.out[red == p ? yellow : red], isFalse);
+
+    final t = Game4.start(Mode4.teams);
+    t.drop(blue, timeout: false);
+    expect(t.over, isTrue);
+    expect(t.winners, [red, yellow]);
+  });
+
+  test('фигуры под ударом', () {
+    final p = _empty(Mode4.ffa);
+    _put(p, 3, 0, king, blue);
+    _put(p, 6, 6, queen, red);
+    _put(p, 7, 5, pawn, blue); // синяя пешка бьёт по диагонали вправо (к столбцу +1)
+    _put(p, 2, 8, rook, red); // ладью никто не бьёт
+    final h = p.hanging(red);
+    expect(p.attacked(sqOf(6, 6), 1 << blue), isTrue);
+    expect(h.contains(sqOf(6, 6)), isTrue);
+    expect(h.contains(sqOf(2, 8)), isFalse);
+  });
+
+  test('анализ: 3 разных лучших хода, разбор находит зевок', () {
+    final p = _empty(Mode4.ffa);
+    _put(p, 3, 0, king, blue);
+    _put(p, 6, 6, queen, red);
+    _put(p, 6, 10, queen, green); // зелёного ферзя можно забрать бесплатно
+    p.turn = red;
+    final best = bestMovesSync(p, red, const BotLevel('тест', 6, 2400, 0));
+    expect(best.length, 3);
+    expect(best.map((r) => r.move).toSet().length, 3);
+    expect(mTo(best.first.move), sqOf(6, 10), reason: p.moveName(best.first.move));
+    final j = judgeMoveSync(p, red, mkMove(sqOf(6, 6), sqOf(5, 6)), const BotLevel('тест', 6, 1500, 0));
+    expect(classify(j, mkMove(sqOf(6, 6), sqOf(5, 6))).index, greaterThanOrEqualTo(Mark4.mistake.index));
+    final jb = judgeMoveSync(p, red, best.first.move, const BotLevel('тест', 6, 1500, 0));
+    expect(classify(jb, best.first.move), Mark4.best);
+  });
+
+  test('рейтинг: победа над равными поднимает, поражение опускает', () {
+    expect(newRating(Mode4.teams, 0, [1200, 1200, 1200, 1200], [0, 2], [0, 0, 0, 0]), 1216);
+    expect(newRating(Mode4.teams, 0, [1200, 1200, 1200, 1200], [1, 3], [0, 0, 0, 0]), 1184);
+    expect(newRating(Mode4.ffa, 0, [1200, 1200, 1200, 1200], [0], [30, 10, 5, 0]), 1224);
+    expect(newRating(Mode4.ffa, 0, [1200, 800, 800, 800], [0], [30, 10, 5, 0]), lessThan(1210));
+    expect(newRating(Mode4.ffa, 0, [1200, 2000, 2000, 2000], [1], [0, 30, 5, 2]), greaterThan(1190));
+  });
+
+  test('часы на экране', () {
+    expect(clockText(65000), '1:05');
+    expect(clockText(9500), '0:09.5');
+    expect(clockText(-5), '0:00');
+  });
+
+  test('задачи: позиции правильные, решения работают', () {
+    expect(puzzles4.length, greaterThanOrEqualTo(60));
+    expect(puzzles4.map((p) => p.id).toSet().length, puzzles4.length);
+    for (final pz in puzzles4) {
+      final p = Pos.fromCode(pz.code);
+      expect(p, isNotNull, reason: pz.id);
+      expect(p!.turn, red, reason: pz.id);
+      for (var pl = 0; pl < 4; pl++) {
+        expect(p.inCheck(pl), isFalse, reason: '${pz.id}: шах до хода у ${playerNames[pl]}');
+      }
+      expect(p.legalMoves().contains(pz.solution), isTrue, reason: '${pz.id}: решение — не ход');
+      switch (pz.kind) {
+        case PuzzleKind4.mate1:
+        case PuzzleKind4.mate1Teams:
+          expect(p.mode, pz.kind == PuzzleKind4.mate1 ? Mode4.ffa : Mode4.teams, reason: pz.id);
+          expect(matesAfter(p, pz.solution), greaterThanOrEqualTo(1), reason: pz.id);
+        case PuzzleKind4.doubleMate:
+          expect(matesAfter(p, pz.solution), greaterThanOrEqualTo(2), reason: pz.id);
+        case PuzzleKind4.team2:
+          expect(p.mode, Mode4.teams, reason: pz.id);
+          expect(p.legalMoves().any((m) => matesAfter(p, m) > 0), isFalse, reason: '${pz.id}: есть мат в 1');
+          expect(team2Works(p, pz.solution), isTrue, reason: pz.id);
+      }
     }
   });
 }

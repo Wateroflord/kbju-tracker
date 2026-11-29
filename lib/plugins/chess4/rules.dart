@@ -1,3 +1,5 @@
+import 'dart:convert';
+import 'dart:math';
 import 'dart:typed_data';
 
 /// Шахматы на четверых по правилам chess.com (4PC).
@@ -24,6 +26,14 @@ const playerNames = ['Красные', 'Синие', 'Жёлтые', 'Зелён
 const playerNamesGen = ['красных', 'синих', 'жёлтых', 'зелёных'];
 
 enum Mode4 { ffa, teams }
+
+/// Разновидности: обычные, «Царь горы» (король в центре — победа), «960» (случайная расстановка).
+enum Variant4 { classic, koth, c960 }
+
+const variantNames = {Variant4.classic: 'Обычные', Variant4.koth: 'Царь горы', Variant4.c960: 'Шахматы 960'};
+
+/// Центр доски для «Царя горы».
+const centerSquares = [6 * 14 + 6, 6 * 14 + 7, 7 * 14 + 6, 7 * 14 + 7];
 
 bool onBoard(int r, int c) => r >= 0 && r < boardN && c >= 0 && c < boardN && !((r < 3 || r > 10) && (c < 3 || c > 10));
 int sqOf(int r, int c) => r * boardN + c;
@@ -99,6 +109,29 @@ class _Tables {
 }
 
 final _t = _Tables();
+
+/// Случайные ключи для «отпечатка» позиции (таблица перестановок бота).
+class _Zobrist {
+  _Zobrist() {
+    final r = Random(4041);
+    int next() => (r.nextInt(1 << 32) << 31) ^ r.nextInt(1 << 32);
+    for (var i = 0; i < piece.length; i++) {
+      piece[i] = next();
+    }
+    for (var i = 0; i < 256; i++) {
+      castle[i] = next();
+    }
+    for (var i = 0; i < 4; i++) {
+      turn[i] = next();
+    }
+  }
+  final piece = List<int>.filled(5 * 8 * squares, 0);
+  final castle = List<int>.filled(256, 0);
+  final turn = List<int>.filled(4, 0);
+  int key(int owner, int type, int sq) => piece[(owner * 8 + type) * squares + sq];
+}
+
+final zobrist = _Zobrist();
 bool isValidSquare(int s) => s >= 0 && s < squares && _t.valid[s] == 1;
 
 /// Ход: from | to << 8 | promo << 16 | castle << 20.
@@ -124,13 +157,13 @@ const _lineStep = [1, boardN, 1, boardN];
 int _rookFor(int p, int from, int to) => rookStarts[p].firstWhere((r) => (r - from).sign == (to - from).sign);
 
 class _Undo {
-  _Undo(this.move, this.capType, this.capOwner, this.castle, this.points, this.kingSq, this.quiet, this.lastMover, this.turn);
-  final int move, capType, capOwner, castle, points, kingSq, quiet, lastMover, turn;
+  _Undo(this.move, this.capType, this.capOwner, this.castle, this.points, this.kingSq, this.quiet, this.lastMover, this.turn, this.hash);
+  final int move, capType, capOwner, castle, points, kingSq, quiet, lastMover, turn, hash;
 }
 
 /// Позиция.
 class Pos {
-  Pos({required this.mode})
+  Pos({required this.mode, this.variant = Variant4.classic})
       : type = Uint8List(squares),
         owner = Uint8List(squares),
         out = List<bool>.filled(4, false),
@@ -138,6 +171,7 @@ class Pos {
         kingSq = Int16List.fromList([-1, -1, -1, -1]);
 
   Mode4 mode;
+  Variant4 variant;
   final Uint8List type;
   final Uint8List owner;
   int turn = red;
@@ -158,18 +192,30 @@ class Pos {
   /// Кто ходил последним (кому засчитать мат).
   int lastMover = -1;
 
+  /// Отпечаток расстановки (без учёта очереди).
+  int hash = 0;
+
   final List<_Undo> _undo = [];
 
-  factory Pos.start(Mode4 mode) {
-    final p = Pos(mode: mode);
+  void rehash() {
+    var h = zobrist.castle[castle & 0xFF];
+    for (var s = 0; s < squares; s++) {
+      if (type[s] != empty) h ^= zobrist.key(owner[s], type[s], s);
+    }
+    hash = h;
+  }
+
+  /// Начальная позиция. В «960» первая линия перемешана (у всех одинаково), без рокировки.
+  factory Pos.start(Mode4 mode, {Variant4 variant = Variant4.classic, int? seed}) {
+    final p = Pos(mode: mode, variant: variant);
     void put(int r, int c, int t, int o) {
       final s = sqOf(r, c);
       p.type[s] = t;
       p.owner[s] = o;
     }
 
-    const back = [rook, knight, bishop, queen, king, bishop, knight, rook];
-    const backRev = [rook, knight, bishop, king, queen, bishop, knight, rook];
+    final back = variant == Variant4.c960 ? shuffle960(seed ?? Random().nextInt(960)) : const [rook, knight, bishop, queen, king, bishop, knight, rook];
+    final backRev = back.reversed.toList();
     for (var i = 0; i < 8; i++) {
       put(0, 3 + i, back[i], red);
       put(1, 3 + i, pawn, red);
@@ -181,11 +227,13 @@ class Pos {
       put(3 + i, 12, pawn, green);
     }
     p.findKings();
+    if (variant == Variant4.c960) p.castle = 0;
+    p.rehash();
     return p;
   }
 
   Pos copy() {
-    final p = Pos(mode: mode);
+    final p = Pos(mode: mode, variant: variant);
     p.type.setAll(0, type);
     p.owner.setAll(0, owner);
     p.turn = turn;
@@ -197,6 +245,7 @@ class Pos {
     p.castle = castle;
     p.quiet = quiet;
     p.lastMover = lastMover;
+    p.hash = hash;
     return p;
   }
 
@@ -210,6 +259,7 @@ class Pos {
   /// Права на рокировку заново: король и ладья стоят на своих местах.
   void resetCastling() {
     castle = 0;
+    if (variant == Variant4.c960) return;
     for (var p = 0; p < 4; p++) {
       final k = kingStart[p];
       if (type[k] != king || owner[k] != p) continue;
@@ -268,6 +318,58 @@ class Pos {
       }
     }
     return false;
+  }
+
+  /// Самая дешёвая фигура из маски, которая бьёт клетку s (её ценность), или −1.
+  int cheapestAttacker(int s, int mask) {
+    var best = -1;
+    void see(int t) {
+      final v = value[type[t]] == 0 ? 2000 : value[type[t]];
+      if (best < 0 || v < best) best = v;
+    }
+
+    final r = rowOf(s), c = colOf(s);
+    for (var q = 0; q < 4; q++) {
+      if ((mask >> q) & 1 == 0) continue;
+      for (final (dr, dc) in pawnCaps[q]) {
+        final y = r - dr, x = c - dc;
+        if (onBoard(y, x) && type[sqOf(y, x)] == pawn && owner[sqOf(y, x)] == q) see(sqOf(y, x));
+      }
+    }
+    for (final t in _t.knights[s]) {
+      if (type[t] == knight && _att(t, mask)) see(t);
+    }
+    final rays = _t.rays[s];
+    for (var d = 0; d < 8; d++) {
+      for (final t in rays[d]) {
+        final ty = type[t];
+        if (ty == empty) continue;
+        if (_att(t, mask) && ((d < 4 && (ty == rook || ty == queen || ty == queen1)) || (d >= 4 && (ty == bishop || ty == queen || ty == queen1)))) see(t);
+        break;
+      }
+    }
+    for (final t in _t.kings[s]) {
+      if (type[t] == king && _att(t, mask)) see(t);
+    }
+    return best;
+  }
+
+  /// Фигуры игрока p «под ударом»: их бьют, а защиты нет или бьёт фигура дешевле.
+  Set<int> hanging(int p) {
+    final res = <int>{};
+    if (out[p]) return res;
+    final enemies = attackersOf(p);
+    var own = 1 << p;
+    if (mode == Mode4.teams) own |= 1 << ((p + 2) % 4);
+    for (var s = 0; s < squares; s++) {
+      if (owner[s] != p) continue;
+      final t = type[s];
+      if (t == empty || t == king) continue;
+      final a = cheapestAttacker(s, enemies);
+      if (a < 0) continue;
+      if (!attacked(s, own) || a < value[t]) res.add(s);
+    }
+    return res;
   }
 
   /// Кто из соперников бьёт короля игрока p (маска).
@@ -394,8 +496,12 @@ class Pos {
     final from = mFrom(m), to = mTo(m), promo = mPromo(m);
     final p = owner[from];
     final ty = type[from];
-    _undo.add(_Undo(m, type[to], owner[to], castle, points[p], kingSq[p], quiet, lastMover, turn));
+    _undo.add(_Undo(m, type[to], owner[to], castle, points[p], kingSq[p], quiet, lastMover, turn, hash));
     final capType = type[to], capOwner = owner[to];
+    final oldCastle = castle;
+    var h = hash ^ zobrist.key(p, ty, from);
+    if (capType != empty) h ^= zobrist.key(capOwner, capType, to);
+    h ^= zobrist.key(p, promo != 0 ? promo : ty, to);
     if (capType != empty && capOwner != deadOwner && mode == Mode4.ffa) points[p] += capturePoints[capType];
     quiet = (capType != empty || ty == pawn) ? 0 : quiet + 1;
     type[to] = promo != 0 ? promo : ty;
@@ -412,6 +518,7 @@ class Pos {
         owner[from + step] = p;
         type[rs] = empty;
         owner[rs] = 0;
+        h ^= zobrist.key(p, rook, rs) ^ zobrist.key(p, rook, from + step);
       }
     }
     // Ладья ушла или её съели — рокировки с этой стороны больше нет.
@@ -421,6 +528,8 @@ class Pos {
         if (rs == from || rs == to) castle &= ~(1 << (q * 2 + i));
       }
     }
+    if (castle != oldCastle) h ^= zobrist.castle[oldCastle & 0xFF] ^ zobrist.castle[castle & 0xFF];
+    hash = h;
     lastMover = p;
   }
 
@@ -448,6 +557,7 @@ class Pos {
     quiet = u.quiet;
     lastMover = u.lastMover;
     turn = u.turn;
+    hash = u.hash;
   }
 
   /// Ходы игрока p, после которых его король не под шахом.
@@ -498,6 +608,107 @@ class Pos {
     }
     kingSq[p] = -1;
     castle &= ~(3 << (p * 2));
+    rehash();
+  }
+
+  /// Король игрока p стоит в центре («Царь горы»).
+  bool kingOnHill(int p) => variant == Variant4.koth && kingSq[p] >= 0 && centerSquares.contains(kingSq[p]);
+
+  // ---------- код позиции (чтобы поделиться) ----------
+
+  static const codePrefix = 'WC4POS:';
+  static const _ownerLetters = 'rbygx';
+  static const _typeLetters = '.PNBRQKW';
+
+  /// Позиция одной строкой: «WC4POS:…».
+  String toCode() {
+    final b = StringBuffer();
+    var run = 0;
+    for (var s = 0; s < squares; s++) {
+      if (!isValidSquare(s)) continue;
+      if (type[s] == empty) {
+        run++;
+        continue;
+      }
+      if (run > 0) {
+        b.write(run);
+        run = 0;
+      }
+      b.write(_ownerLetters[owner[s]]);
+      b.write(_typeLetters[type[s]]);
+    }
+    if (run > 0) b.write(run);
+    final j = {
+      'm': mode.index,
+      'v': variant.index,
+      't': turn,
+      'o': [for (var p = 0; p < 4; p++) if (out[p]) p],
+      'p': points.toList(),
+      'c': castle,
+      'b': b.toString(),
+    };
+    return codePrefix + base64Url.encode(utf8.encode(jsonEncode(j))).replaceAll('=', '');
+  }
+
+  /// Разобрать код (можно с текстом вокруг). null — это не код позиции.
+  static Pos? fromCode(String text) {
+    final i = text.indexOf(codePrefix);
+    if (i < 0) return null;
+    var raw = text.substring(i + codePrefix.length);
+    final end = RegExp(r'[^A-Za-z0-9_\-]').firstMatch(raw)?.start;
+    if (end != null) raw = raw.substring(0, end);
+    try {
+      final j = jsonDecode(utf8.decode(base64Url.decode(base64Url.normalize(raw)))) as Map;
+      final p = Pos(mode: Mode4.values[(j['m'] as num).toInt()], variant: Variant4.values[(j['v'] as num? ?? 0).toInt()]);
+      final board = '${j['b']}';
+      var s = 0;
+      void skipInvalid() {
+        while (s < squares && !isValidSquare(s)) {
+          s++;
+        }
+      }
+
+      var k = 0;
+      while (k < board.length) {
+        final ch = board[k];
+        if (RegExp(r'[0-9]').hasMatch(ch)) {
+          var n = 0;
+          while (k < board.length && RegExp(r'[0-9]').hasMatch(board[k])) {
+            n = n * 10 + int.parse(board[k]);
+            k++;
+          }
+          for (var x = 0; x < n; x++) {
+            skipInvalid();
+            s++;
+          }
+          continue;
+        }
+        if (k + 1 >= board.length) return null;
+        final o = _ownerLetters.indexOf(board[k]);
+        final t = _typeLetters.indexOf(board[k + 1]);
+        if (o < 0 || t <= 0) return null;
+        skipInvalid();
+        if (s >= squares) return null;
+        p.type[s] = t;
+        p.owner[s] = o;
+        s++;
+        k += 2;
+      }
+      p.turn = (j['t'] as num).toInt().clamp(0, 3);
+      for (final o in (j['o'] as List? ?? const [])) {
+        p.out[(o as num).toInt()] = true;
+      }
+      final pts = j['p'] as List? ?? const [];
+      for (var x = 0; x < 4 && x < pts.length; x++) {
+        p.points[x] = (pts[x] as num).toInt();
+      }
+      p.castle = (j['c'] as num? ?? 0).toInt();
+      p.findKings();
+      p.rehash();
+      return p;
+    } catch (_) {
+      return null;
+    }
   }
 
   /// Сумма материала (для оценки), в «пешках × 100».
@@ -522,10 +733,56 @@ class Pos {
   }
 }
 
+/// Выбывание в записи партии: −1…−4 — сдались, −11…−14 — кончилось время.
+int dropCode(int p, {required bool timeout}) => -(p + 1) - (timeout ? 10 : 0);
+bool isDrop(int m) => m < 0;
+int dropPlayer(int m) => (-m - 1) % 10;
+bool dropTimeout(int m) => -m > 10;
+
+/// Повторить запись партии с начала (для разбора и игры по сети).
+Game4? replayGame(String startCode, List<int> moves) {
+  final start = Pos.fromCode(startCode);
+  if (start == null) return null;
+  final g = Game4(start);
+  for (final m in moves) {
+    if (g.over) break;
+    if (isDrop(m)) {
+      g.drop(dropPlayer(m), timeout: dropTimeout(m));
+      continue;
+    }
+    if (!g.pos.legalMoves().contains(m)) return null;
+    g.play(m);
+  }
+  return g;
+}
+
+/// Первая линия «Шахмат 960»: слоны на разных цветах, король между ладьями.
+List<int> shuffle960(int seed) {
+  final r = Random(seed);
+  final b = List<int>.filled(8, empty);
+  b[r.nextInt(4) * 2] = bishop;
+  b[r.nextInt(4) * 2 + 1] = bishop;
+  List<int> free() => [for (var i = 0; i < 8; i++) if (b[i] == empty) i];
+  var f = free();
+  b[f[r.nextInt(f.length)]] = queen;
+  f = free();
+  b[f[r.nextInt(f.length)]] = knight;
+  f = free();
+  b[f[r.nextInt(f.length)]] = knight;
+  f = free();
+  b[f[0]] = rook;
+  b[f[1]] = king;
+  b[f[2]] = rook;
+  return b;
+}
+
 /// Партия: очередь, выбывания, очки за мат, конец игры.
 class Game4 {
-  Game4(this.pos);
-  factory Game4.start(Mode4 mode) => Game4(Pos.start(mode));
+  Game4(this.pos) : startCode = pos.toCode();
+  factory Game4.start(Mode4 mode, {Variant4 variant = Variant4.classic, int? seed}) => Game4(Pos.start(mode, variant: variant, seed: seed));
+
+  /// Начальная позиция (для записи партии и разбора).
+  final String startCode;
 
   final Pos pos;
   final List<int> moves = [];
@@ -545,8 +802,11 @@ class Game4 {
   int get turn => pos.turn;
 
   /// Сделать ход текущего игрока (ход должен быть из legalMoves()).
+  final List<int> _logLen = [];
+
   void play(int m) {
     history.add(pos.copy());
+    _logLen.add(log.length);
     final mover = pos.turn;
     pos.make(m);
     moves.add(m);
@@ -560,6 +820,8 @@ class Game4 {
     final prev = history.removeLast();
     _restore(prev);
     moves.removeLast();
+    final keep = _logLen.removeLast();
+    if (log.length > keep) log.removeRange(keep, log.length);
     over = false;
     result = '';
     winners = [];
@@ -579,10 +841,23 @@ class Game4 {
     pos.castle = p.castle;
     pos.quiet = p.quiet;
     pos.lastMover = p.lastMover;
+    pos.hash = p.hash;
+    pos.variant = p.variant;
   }
 
   /// Тот, кто ходит, не может ходить: мат или пат. Повторяем, пока кто-то может.
   void _settle(int lastMover) {
+    if (pos.kingOnHill(lastMover)) {
+      log.add('Король ${playerNamesGen[lastMover]} на вершине горы!');
+      over = true;
+      if (mode == Mode4.teams) {
+        _finishTeams(teamOf(lastMover));
+      } else {
+        winners = [lastMover];
+        result = 'Царь горы: побеждают ${playerNames[lastMover].toLowerCase()}';
+      }
+      return;
+    }
     var guard = 0;
     while (!over && guard++ < 8) {
       final p = pos.turn;
@@ -638,6 +913,30 @@ class Game4 {
     winners = [for (var p = 0; p < 4; p++) if (pos.points[p] == best) p];
     final names = winners.map((p) => playerNames[p]).join(' и ');
     result = '${reason != null ? '$reason. ' : ''}Больше всех очков: $names ($best)';
+  }
+
+  /// Игрок сдался или у него кончилось время.
+  void drop(int p, {required bool timeout}) {
+    if (over || pos.out[p]) return;
+    history.add(pos.copy());
+    _logLen.add(log.length);
+    moves.add(dropCode(p, timeout: timeout)); // выбывание в записи партии
+    log.add(timeout ? 'У ${playerNamesGen[p]} кончилось время' : '${playerNames[p]} сдались');
+    if (mode == Mode4.teams) {
+      _finishTeams(1 - teamOf(p));
+      result = '$result (${timeout ? 'время' : 'сдались'} ${playerNamesGen[p]})';
+      return;
+    }
+    final wasTurn = pos.turn == p;
+    pos.eliminate(p);
+    if (pos.aliveCount <= 1) {
+      _finishFfa();
+      return;
+    }
+    if (wasTurn) {
+      pos.turn = pos.nextAlive(p);
+      _settle(p);
+    }
   }
 
   /// Закончить FFA досрочно (по очкам).
