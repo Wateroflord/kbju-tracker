@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../cloud_backup.dart';
 import '../data_export.dart';
 import '../life/health_sync.dart';
 import '../platform.dart';
@@ -200,6 +201,119 @@ class _BackupCardState extends State<BackupCard> {
               onPressed: busy ? null : () => _run(DataExport.csvFiles)),
         ],
       ),
+    );
+  }
+}
+
+/// Копия КБЖУ и всех плагинов на свой сервер Winter Chat (видна только тебе).
+class CloudBackupCard extends StatefulWidget {
+  const CloudBackupCard({super.key});
+
+  @override
+  State<CloudBackupCard> createState() => _CloudBackupCardState();
+}
+
+class _CloudBackupCardState extends State<CloudBackupCard> {
+  bool busy = false, auto = true;
+  DateTime? last;
+
+  @override
+  void initState() {
+    super.initState();
+    _refresh();
+  }
+
+  Future<void> _refresh() async {
+    final a = await CloudBackup.auto;
+    final l = await CloudBackup.last;
+    if (mounted) {
+      setState(() {
+        auto = a;
+        last = l;
+      });
+    }
+  }
+
+  Future<void> _upload() async {
+    final store = StoreScope.read(context);
+    setState(() => busy = true);
+    final err = await CloudBackup.upload(store);
+    if (!mounted) return;
+    setState(() => busy = false);
+    showToast(context, err ?? tr('Копия сохранена на сервер'));
+    await _refresh();
+  }
+
+  Future<void> _restore() async {
+    final store = StoreScope.read(context);
+    setState(() => busy = true);
+    List<(String, DateTime, int, String)> items = [];
+    try {
+      items = await CloudBackup.list();
+    } catch (e) {
+      if (mounted) showToast(context, '$e');
+    }
+    if (!mounted) return;
+    setState(() => busy = false);
+    if (items.isEmpty) {
+      showToast(context, tr('На сервере пока нет копий'));
+      return;
+    }
+    final id = await showModalBottomSheet<String>(
+      context: context,
+      builder: (c) => SafeArea(
+        child: ListView(shrinkWrap: true, children: [
+          Padding(padding: const EdgeInsets.all(16), child: Text(tr('Какую копию вернуть?'), style: Txt.h2)),
+          for (final it in items)
+            ListTile(
+              leading: const Icon(Icons.cloud_download_outlined),
+              title: Text('${fmtDate(it.$2)}, ${two(it.$2.hour)}:${two(it.$2.minute)}'),
+              subtitle: Text('${it.$4} · ${(it.$3 / 1024).ceil()} КБ'),
+              onTap: () => Navigator.pop(c, it.$1),
+            ),
+        ]),
+      ),
+    );
+    if (id == null || !mounted) return;
+    setState(() => busy = true);
+    final err = await CloudBackup.restore(store, id);
+    if (!mounted) return;
+    setState(() => busy = false);
+    showToast(context, err ?? tr('Данные восстановлены. Перезапусти приложение, чтобы плагины подхватили копию.'));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ok = CloudBackup.available;
+    return AppCard(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text(
+          ok
+              ? tr('Копия КБЖУ и всех плагинов хранится на твоём сервере Winter Chat — видна только тебе. Сервер держит 5 последних копий.')
+              : tr('Войди в Winter Arc (логин Winter Chat) — и копия всех данных будет храниться на твоём сервере.'),
+          style: Txt.small,
+        ),
+        if (ok) ...[
+          if (last != null) ...[
+            const SizedBox(height: 6),
+            Text(trf('Последняя копия: {0}, {1}:{2}', [fmtDate(last!), two(last!.hour), two(last!.minute)]), style: Txt.small),
+          ],
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            value: auto,
+            onChanged: (v) async {
+              await CloudBackup.setAuto(v);
+              await _refresh();
+            },
+            title: Text(tr('Каждый день сама'), style: Txt.body),
+          ),
+          Row(children: [
+            Expanded(child: GhostButton(tr('На сервер'), icon: Icons.cloud_upload_outlined, onPressed: busy ? null : _upload)),
+            const SizedBox(width: 8),
+            Expanded(child: GhostButton(tr('С сервера'), icon: Icons.cloud_download_outlined, onPressed: busy ? null : _restore)),
+          ]),
+        ],
+      ]),
     );
   }
 }

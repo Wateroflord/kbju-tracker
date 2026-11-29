@@ -1,7 +1,11 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../common/backup_io.dart';
 import '../common/notify.dart';
@@ -629,6 +633,14 @@ class _ShiftEditorState extends State<ShiftEditor> {
             child: Text(isNew && days.length > 1 ? 'Добавить ${days.length} смен' : 'Сохранить'),
           ),
         ),
+        if (!isNew) ...[
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            onPressed: () => launchUrl(googleCalendarLink(widget.shift!), mode: LaunchMode.externalApplication),
+            icon: const Icon(Icons.event_available_outlined),
+            label: const Text('В Google Календарь'),
+          ),
+        ],
       ]),
     );
   }
@@ -756,6 +768,27 @@ class _ShiftSettingsState extends State<ShiftSettings> {
     // BOM — чтобы Excel открыл кириллицу правильно.
     final path = await BackupIO.save('smeny.csv', '﻿$b');
     if (path != null && mounted) toast(context, 'Сохранено: $path');
+  }
+
+  /// Все будущие смены одним файлом .ics: на телефоне — «Поделиться» в календарь, на ПК — сохранить и открыть.
+  Future<void> _calendar() async {
+    final ics = shiftsIcs(st.shifts, from: DateTime.now(), remindMin: st.remind ? st.remindMin : 0);
+    final count = 'BEGIN:VEVENT'.allMatches(ics).length;
+    if (count == 0) {
+      toast(context, 'Нет будущих смен — сначала добавь график');
+      return;
+    }
+    if (Platform.isAndroid || Platform.isIOS) {
+      final dir = await getTemporaryDirectory();
+      final f = File('${dir.path}/smeny.ics');
+      await f.writeAsString(ics, flush: true);
+      await SharePlus.instance.share(ShareParams(files: [XFile(f.path, mimeType: 'text/calendar')], subject: 'Смены'));
+    } else {
+      final path = await BackupIO.save('smeny.ics', ics);
+      if (path == null || !mounted) return;
+      await launchUrl(Uri.file(path));
+      if (mounted) toast(context, 'Смен в файле: $count. Календарь спросит, добавить ли их');
+    }
   }
 
   Future<void> _backup() async {
@@ -886,6 +919,12 @@ class _ShiftSettingsState extends State<ShiftSettings> {
             ),
           OutlinedButton.icon(onPressed: _addTemplate, icon: const Icon(Icons.add), label: const Text('Добавить шаблон')),
           const Section('Файлы'),
+          OutlinedButton.icon(onPressed: _calendar, icon: const Icon(Icons.calendar_month_outlined), label: const Text('Смены в календарь (.ics)')),
+          const Padding(
+            padding: EdgeInsets.only(top: 4, bottom: 8),
+            child: Text('На телефоне выбери календарь в «Поделиться» (Samsung, Xiaomi и др.). В Google Календарь — кнопкой в самой смене '
+                'или импортом файла на calendar.google.com. На ПК файл откроется в Outlook или «Календаре».', style: W.small),
+          ),
           OutlinedButton.icon(onPressed: _exportCsv, icon: const Icon(Icons.table_chart_outlined), label: const Text('Таблица смен (CSV для Excel)')),
           const SizedBox(height: 8),
           OutlinedButton.icon(onPressed: _backup, icon: const Icon(Icons.save_alt), label: const Text('Резервная копия')),
