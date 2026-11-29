@@ -12,6 +12,7 @@ import 'camera.dart';
 import 'engine.dart';
 import 'lessons.dart';
 import 'online.dart';
+import '../chess4/app4.dart';
 import '../common/ui.dart';
 
 const startFen = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
@@ -170,6 +171,7 @@ class _MenuState extends State<Menu> {
                 tile(Icons.smart_toy_outlined, 'Игра с ботом', '8 уровней: от новичка до полного Stockfish', () => go(const BotSetup())),
                 tile(Icons.public, 'С другом по сети', 'Через сервер Winter Chat — ходите, когда удобно', () => go(const OnlineChessLobby())),
                 tile(Icons.people_outline, 'Вдвоём на одном устройстве', 'С часами, доска может поворачиваться', () => go(const LocalSetup())),
+                tile(Icons.grid_4x4, 'Шахматы на четверых', '2 на 2 и каждый сам за себя: с ботами, подсказки, анализ за все 4 стороны', () => go(const Chess4Setup())),
                 tile(Icons.photo_camera_outlined, 'Камера: лучший ход', 'Наведи на настоящую доску — покажу зелёной стрелкой, куда ходить', () => go(const CameraHint())),
                 tile(Icons.extension_outlined, 'Задачи', 'Мат в 1–3 хода, вилки, связки — ${Store.solved.length} решено', () => go(const PuzzleScreen())),
                 tile(Icons.school_outlined, 'Уроки', 'Правила и основы для начинающих — ${Store.lessonsDone.length} из ${lessons.length}', () => go(const LessonsScreen())),

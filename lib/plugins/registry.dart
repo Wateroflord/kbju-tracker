@@ -100,7 +100,7 @@ final List<WinterPlugin> winterPlugins = [
   WinterPlugin(
     id: 'chess',
     name: 'Шахматы',
-    tagline: 'Бот Stockfish, задачи и уроки',
+    tagline: 'Stockfish, задачи, уроки, шахматы на четверых',
     color: const Color(0xFFE8D5A8),
     icon: 'assets/plugins/chess/icon.png',
     build: () => const chess.ChessApp(),

@@ -1505,7 +1505,7 @@ const Map<String, String> stringsEn = {
   'Питание, спорт, уход и прогресс': 'Food, sport, care and progress',
   'Сроки годности на полках': 'Expiry dates on the shelves',
   'Английский, польский и немецкий': 'English, Polish and German',
-  'Бот Stockfish, задачи и уроки': 'Stockfish bot, puzzles and lessons',
+  'Stockfish, задачи, уроки, шахматы на четверых': 'Stockfish, puzzles, lessons, 4-player chess',
   'Классика на время': 'The classic, against the clock',
   'Музыка, лайки и плейлисты': 'Music, likes and playlists',
   'Рисование и пиксель-арт': 'Drawing and pixel art',
