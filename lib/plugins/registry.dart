@@ -175,7 +175,7 @@ final List<WinterPlugin> winterPlugins = [
   WinterPlugin(
     id: 'guitar',
     name: 'Winter Guitar',
-    tagline: 'Тюнер, метроном и аккорды',
+    tagline: 'Тюнер, аккорды, игра под гитару и практика',
     color: const Color(0xFFFFB35C),
     icon: 'assets/plugins/guitar/icon.png',
     build: () => const guitar.GuitarApp(),
