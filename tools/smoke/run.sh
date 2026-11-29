@@ -130,7 +130,21 @@ adb shell input keyevent 4; sleep 2
 # Шахматы на четверых: партия «каждый сам за себя» с ботами, ход, подсказка, анализ.
 $UI tapscroll "Шахматы на четверых" && step "chess4 open OK" || step "chess4 open FAIL"
 shot 19_chess4_setup 2
-$UI tap "Играть" && step "chess4 play OK" || step "chess4 play FAIL"
+# Задачи, мои партии, игра по сети.
+$UI tap "Задачи" >/dev/null; sleep 2
+$UI has "Решено" && step "chess4 puzzles OK" || step "chess4 puzzles FAIL"
+$UI tap "Следующая нерешённая" >/dev/null; sleep 2
+shot 24_chess4_puzzle 1
+$UI has "Мат в 1 ход" && step "chess4 puzzle open OK" || step "chess4 puzzle open FAIL"
+adb shell input keyevent 4; sleep 1; adb shell input keyevent 4; sleep 2
+$UI tap "Мои партии" >/dev/null; sleep 2
+$UI has "Сыгранные партии" && step "chess4 games OK" || step "chess4 games FAIL"
+adb shell input keyevent 4; sleep 2
+$UI tap "По сети" >/dev/null; sleep 3
+shot 25_chess4_online 1
+$UI has "На четверых по сети" && step "chess4 online OK" || step "chess4 online FAIL"
+adb shell input keyevent 4; sleep 2
+$UI tapscroll "Играть" && step "chess4 play OK" || step "chess4 play FAIL"
 sleep 4
 # Клетка доски на экране (красные снизу): столбец c, горизонталь r (с нуля).
 cell_tap() {
@@ -150,8 +164,12 @@ shot 22_chess4_analysis 1
 $UI has "Лучшие ходы" && $UI has "Зелёные" && step "chess4 analysis OK" || step "chess4 analysis FAIL"
 adb shell input keyevent 4; sleep 2
 adb shell input keyevent 4; sleep 2
+# Наверх к выбору режима.
+read W H < <(adb shell wm size | grep -oE '[0-9]+x[0-9]+' | tail -1 | tr x ' ')
+adb shell input swipe $((W / 2)) $((H / 3)) $((W / 2)) $((H * 4 / 5)) 400; sleep 1
+adb shell input swipe $((W / 2)) $((H / 3)) $((W / 2)) $((H * 4 / 5)) 400; sleep 1
 $UI tap "2 на 2" >/dev/null; sleep 1
-$UI tap "Играть" >/dev/null; sleep 6
+$UI tapscroll "Играть" >/dev/null; sleep 6
 shot 23_chess4_teams 1
 $UI has "команда" >/dev/null; adb shell input keyevent 4; sleep 2
 [ -n "$(adb shell pidof $PKG)" ] && step "chess4 alive OK" || step "chess4 alive FAIL"
