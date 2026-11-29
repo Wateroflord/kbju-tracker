@@ -144,6 +144,23 @@ $UI tap "По сети" >/dev/null; sleep 3
 shot 25_chess4_online 1
 $UI has "На четверых по сети" && step "chess4 online OK" || step "chess4 online FAIL"
 adb shell input keyevent 4; sleep 2
+$UI tap "Уроки" >/dev/null; sleep 2
+$UI tap "Доска и ходы" >/dev/null; sleep 2
+shot 26_chess4_lesson 1
+$UI has "Урок" && step "chess4 lesson OK" || step "chess4 lesson FAIL"
+adb shell input keyevent 4; sleep 1; adb shell input keyevent 4; sleep 2
+$UI tap "Достижения" >/dev/null; sleep 2
+$UI has "Первая победа" && step "chess4 achievements OK" || step "chess4 achievements FAIL"
+adb shell input keyevent 4; sleep 2
+$UI tap "Вид доски" >/dev/null; sleep 2
+$UI tap "Дерево" >/dev/null; sleep 1
+shot 27_chess4_look 1
+$UI has "Звуки ходов" && step "chess4 look OK" || step "chess4 look FAIL"
+adb shell input keyevent 4; sleep 2
+$UI tap "Задача дня" >/dev/null; sleep 3
+shot 28_chess4_daily 1
+$UI has "Задача дня" && step "chess4 daily OK" || step "chess4 daily FAIL"
+adb shell input keyevent 4; sleep 2
 $UI tapscroll "Играть" && step "chess4 play OK" || step "chess4 play FAIL"
 sleep 4
 # Клетка доски на экране (красные снизу): столбец c, горизонталь r (с нуля).
@@ -172,6 +189,13 @@ $UI tap "2 на 2" >/dev/null; sleep 1
 $UI tapscroll "Играть" >/dev/null; sleep 6
 shot 23_chess4_teams 1
 $UI has "команда" >/dev/null; adb shell input keyevent 4; sleep 2
+# Crazyhouse (2 на 2 уже выбран).
+adb shell input swipe $((W / 2)) $((H / 3)) $((W / 2)) $((H * 4 / 5)) 400; sleep 1
+$UI tapscroll "Crazyhouse" >/dev/null; sleep 1
+$UI tapscroll "Играть" >/dev/null; sleep 6
+shot 29_chess4_crazy 1
+$UI has "запас" && step "chess4 crazyhouse OK" || step "chess4 crazyhouse FAIL"
+adb shell input keyevent 4; sleep 2
 [ -n "$(adb shell pidof $PKG)" ] && step "chess4 alive OK" || step "chess4 alive FAIL"
 
 adb logcat -d -s AndroidRuntime:E flutter:E flutter:W > out/logcat.txt

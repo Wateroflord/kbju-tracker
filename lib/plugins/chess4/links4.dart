@@ -9,8 +9,9 @@ import '../shell.dart';
 import 'analysis4.dart';
 import 'online4.dart';
 import 'rules.dart';
+import 'tourn4.dart';
 
-/// Ссылки «winterkbju://chess4?pos=…» и «winterkbju://chess4?game=…» — кнопки «Открыть в КБЖУ» в Winter Chat.
+/// Ссылки «winterkbju://chess4?pos=…», «…?game=…», «…?tourn=…» — кнопки «Открыть в КБЖУ» в Winter Chat.
 ///
 /// Android: ссылку ловит MainActivity и отдаёт через канал виджета (game/widget_service.dart).
 /// Windows: КБЖУ сам регистрирует схему в реестре пользователя; если КБЖУ уже открыт,
@@ -80,12 +81,15 @@ class Links4 {
     if (uri == null || uri.scheme != scheme) return;
     final posCode = uri.queryParameters['pos'];
     final game = uri.queryParameters['game'];
+    final tourn = uri.queryParameters['tourn'];
     Widget? page;
     if (posCode != null) {
       final p = Pos.fromCode(posCode);
       if (p != null) page = Chess4Analysis(start: p);
     } else if (game != null && game.isNotEmpty) {
       page = Online4Game(tableId: game);
+    } else if (tourn != null && tourn.isNotEmpty) {
+      page = Tourn4Screen(id: tourn);
     }
     if (page == null) return;
     await WinterShell.switchTo('kbju');
