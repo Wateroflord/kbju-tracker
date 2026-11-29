@@ -22,7 +22,6 @@ extension on Seat {
       };
 }
 
-String modeName(Mode4 m) => m == Mode4.ffa ? 'Каждый сам за себя' : '2 на 2';
 
 void showRules4(BuildContext context) {
   showModalBottomSheet(
@@ -483,6 +482,8 @@ class _Chess4GameState extends State<Chess4Game> {
         _players(),
         const SizedBox(height: 8),
         Text(_status, style: W.h2, textAlign: TextAlign.center),
+        if (widget.mode == Mode4.teams)
+          const Text('Красные + жёлтые против синих + зелёных', style: W.small, textAlign: TextAlign.center),
         if (game.log.isNotEmpty) Text(game.log.last, style: W.small.copyWith(color: W.warn), textAlign: TextAlign.center),
         if (hintText != null) Text(hintText!, style: W.small.copyWith(color: W.good), textAlign: TextAlign.center),
         const SizedBox(height: 4),
@@ -491,7 +492,7 @@ class _Chess4GameState extends State<Chess4Game> {
     );
     return Scaffold(
       appBar: AppBar(
-        title: Text(modeName(widget.mode)),
+        title: Text(widget.mode == Mode4.ffa ? 'FFA' : '2 на 2'),
         actions: [
           IconButton(
             tooltip: 'Подсказка',
@@ -864,7 +865,7 @@ class _Chess4AnalysisState extends State<Chess4Analysis> {
     );
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Анализ · 4 игрока'),
+        title: const Text('Анализ'),
         actions: [
           IconButton(
             tooltip: 'Отменить',

@@ -43,6 +43,7 @@ class SearchResult {
     if (move == 0) return '';
     if (score > mateScore - 1000) return 'ставит мат';
     if (score < -(mateScore - 1000)) return 'получает мат';
+    if (score.abs() < 5) return '0.0';
     final v = score / 100;
     return '${v >= 0 ? '+' : ''}${v.toStringAsFixed(1)}';
   }
