@@ -127,6 +127,35 @@ $UI tap "Понятно" >/dev/null; sleep 1
 adb shell input keyevent 4; sleep 2
 [ -n "$(adb shell pidof $PKG)" ] && step "camera alive OK" || step "camera alive FAIL"
 
+# Шахматы на четверых: партия «каждый сам за себя» с ботами, ход, подсказка, анализ.
+$UI tapscroll "Шахматы на четверых" && step "chess4 open OK" || step "chess4 open FAIL"
+shot 19_chess4_setup 2
+$UI tap "Играть" && step "chess4 play OK" || step "chess4 play FAIL"
+sleep 4
+# Клетка доски на экране (красные снизу): столбец c, горизонталь r (с нуля).
+cell_tap() {
+  read X1 Y1 X2 Y2 < <($UI bounds "Доска на четверых")
+  local cs=$(( (X2 - X1) / 14 ))
+  adb shell input tap $(( X1 + $1 * cs + cs / 2 )) $(( Y1 + (13 - $2) * cs + cs / 2 ))
+}
+cell_tap 4 1; sleep 1; cell_tap 4 3
+sleep 12
+shot 20_chess4_game 1
+$UI has "Твой ход" && step "chess4 bots moved OK" || step "chess4 bots moved FAIL"
+$UI tap "Подсказка" >/dev/null; sleep 5
+shot 21_chess4_hint 1
+$UI has "Подсказка:" && step "chess4 hint OK" || step "chess4 hint FAIL"
+$UI tap "Анализ позиции" && sleep 8
+shot 22_chess4_analysis 1
+$UI has "Лучшие ходы" && $UI has "Зелёные" && step "chess4 analysis OK" || step "chess4 analysis FAIL"
+adb shell input keyevent 4; sleep 2
+adb shell input keyevent 4; sleep 2
+$UI tap "2 на 2" >/dev/null; sleep 1
+$UI tap "Играть" >/dev/null; sleep 6
+shot 23_chess4_teams 1
+$UI has "команда" >/dev/null; adb shell input keyevent 4; sleep 2
+[ -n "$(adb shell pidof $PKG)" ] && step "chess4 alive OK" || step "chess4 alive FAIL"
+
 adb logcat -d -s AndroidRuntime:E flutter:E flutter:W > out/logcat.txt
 cat out/steps.txt
 grep -q FAIL out/steps.txt && exit 1 || exit 0

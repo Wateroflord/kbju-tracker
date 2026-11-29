@@ -113,7 +113,10 @@ class Board4 extends StatelessWidget {
           child: Padding(padding: EdgeInsets.all(cell * 0.04), child: Piece4(t, pos.owner[s])),
         ));
       }
-      return SizedBox(
+      return Semantics(
+        container: true,
+        label: 'Доска на четверых',
+        child: SizedBox(
         width: size,
         height: size,
         child: GestureDetector(
@@ -145,6 +148,7 @@ class Board4 extends StatelessWidget {
             ...pieces,
             Positioned.fill(child: IgnorePointer(child: CustomPaint(painter: _ArrowsPainter(arrows, bottom)))),
           ]),
+        ),
         ),
       );
     });

@@ -38,6 +38,19 @@ def find(xml, needle):
 
 cmd, needle = sys.argv[1], sys.argv[2]
 xml = dump()
+if cmd == "bounds":
+    # Границы элемента: «x1 y1 x2 y2» (для нажатий по клеткам доски).
+    for m in re.finditer(r"<node [^>]*>", xml):
+        n = m.group(0)
+        desc = html.unescape((re.search(r' content-desc="([^"]*)"', n) or [None, ""])[1])
+        text = html.unescape((re.search(r' text="([^"]*)"', n) or [None, ""])[1])
+        if needle in desc or needle in text:
+            b = re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', n)
+            if b:
+                print(*b.groups())
+                sys.exit(0)
+    print("NOT FOUND:", needle, file=sys.stderr)
+    sys.exit(1)
 if cmd == "edit":
     # Поля ввода Flutter без подписи в дереве — берём N-е по счёту (0 — первое).
     fields = re.findall(r'<node [^>]*class="android.widget.EditText"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml)
