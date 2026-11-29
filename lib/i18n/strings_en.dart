@@ -1626,6 +1626,7 @@ const Map<String, String> stringsEn = {
   'Начнётся {0}': 'Starts {0}',
   'Winter Arc завершён!': 'Winter Arc is complete!',
   'С {0} по {1}': 'From {0} to {1}',
+  'Задача дня': 'Daily puzzle',
   'Мои очки сегодня: {0} / 100': 'My points today: {0} / 100',
   'Рейтинг': 'Leaderboard',
   '7 дней': '7 days',

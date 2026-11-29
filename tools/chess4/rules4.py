@@ -232,3 +232,58 @@ def after_move_mates(pos, mover, m):
         if sum(1 for o in q.out if not o) <= 1: break
         p = q.next_alive(p)
     return n, q, ''
+
+VALUE = [0, 100, 300, 400, 500, 900, 0, 900]
+CAP_POINTS = [0, 1, 3, 5, 5, 9, 0, 1]
+
+def attacks_from(pos, s):
+    """Клетки, которые бьёт фигура на s (как Pos.attacksFrom в rules.dart)."""
+    t, o = pos.type[s], pos.owner[s]
+    out = set()
+    if t == EMPTY or o >= 4: return out
+    if t == PAWN:
+        r, c = row(s), col(s)
+        for dr, dc in PCAP[o]:
+            if on_board(r + dr, c + dc): out.add(sq(r + dr, c + dc))
+    elif t == KNIGHT:
+        out.update(KNIGHTS[s])
+    elif t == KING:
+        out.update(KINGS[s])
+    else:
+        d0 = 4 if t == BISHOP else 0
+        d1 = 4 if t == ROOK else 8
+        for d in range(d0, d1):
+            for x in RAYS[s][d]:
+                out.add(x)
+                if pos.type[x] != EMPTY: break
+    return out
+
+def wins_piece(pos, m):
+    f, t, pr = m
+    if pr: return False
+    vt, vo = pos.type[t], pos.owner[t]
+    if vt in (EMPTY, KING) or vo == DEAD or CAP_POINTS[vt] < 3: return False
+    p = pos.owner[f]
+    q = pos.made(m)
+    return not q.attacked(t, q.attackers_of(p))
+
+def fork_good(pos, m):
+    f, t, pr = m
+    if pr or pos.type[t] != EMPTY: return False
+    p = pos.owner[f]
+    q = pos.made(m)
+    if q.attacked(t, q.attackers_of(p)): return False
+    mine = q.type[t]
+    by = {}
+    for x in attacks_from(q, t):
+        o = q.owner[x]
+        if q.type[x] == EMPTY or o >= 4 or not q.enemies(p, o) or q.out[o]: continue
+        if q.type[x] != KING and VALUE[q.type[x]] < 300: continue
+        by.setdefault(o, []).append(x)
+    for o, xs in by.items():
+        if len(xs) < 2: continue
+        nonking = [x for x in xs if q.type[x] != KING]
+        if not nonking: continue
+        ok = all(VALUE[q.type[x]] > VALUE[mine] or not q.attacked(x, 1 << o) for x in nonking)
+        if ok: return True
+    return False

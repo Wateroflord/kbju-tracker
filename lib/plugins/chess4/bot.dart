@@ -92,7 +92,10 @@ class Engine4 {
   SearchResult run() {
     _sw.start();
     pos.turn = me;
+    // В корне — все ходы (и любые выставления Crazyhouse), глубже — только выставления у королей.
+    pos.placeNear = false;
     var root = _legal(me).where((m) => !exclude.contains(m)).toList();
+    pos.placeNear = true;
     final only = this.only;
     if (only != null) root = root.where((m) => m == only).toList();
     if (root.isEmpty) return const SearchResult(0, 0, 0, 0);
@@ -190,9 +193,16 @@ class Engine4 {
     return res;
   }
 
+  /// Индекс в таблице истории (выставления Crazyhouse — по клетке).
+  static int _hIdx(int m) => isPlace(m) ? mTo(m) * squares + mTo(m) : mFrom(m) * squares + mTo(m);
+
   int _moveScore(int m, int ply, int ttMove) {
     if (m == ttMove) return 1 << 28;
     final victim = pos.type[mTo(m)];
+    if (isPlace(m)) {
+      if (ply < 64 && (_killers[ply * 2] == m || _killers[ply * 2 + 1] == m)) return 1 << 22;
+      return min(_history[_hIdx(m)] + 1000, (1 << 21) - 1);
+    }
     final attacker = pos.type[mFrom(m)];
     if (victim != empty || mPromo(m) != 0) {
       var s = 1 << 24;
@@ -206,7 +216,7 @@ class Engine4 {
       final to = mTo(m);
       return (1 << 21) - ((2 * rowOf(to) - 13).abs() + (2 * colOf(to) - 13).abs());
     }
-    return min(_history[mFrom(m) * squares + mTo(m)], (1 << 21) - 1);
+    return min(_history[_hIdx(m)], (1 << 21) - 1);
   }
 
   List<int> _ordered(List<int> moves, int ply, {int first = 0}) {
@@ -283,7 +293,7 @@ class Engine4 {
             _killers[ply * 2 + 1] = _killers[ply * 2];
             _killers[ply * 2] = m;
           }
-          final h = mFrom(m) * squares + mTo(m);
+          final h = _hIdx(m);
           _history[h] = min(_history[h] + depth * depth, 1 << 20);
         }
         break;
@@ -387,6 +397,14 @@ class Engine4 {
     if (pos.mode == Mode4.ffa) {
       for (var p = 0; p < 4; p++) {
         side[p] += pos.points[p] * 35;
+      }
+    }
+    if (pos.variant == Variant4.crazy) {
+      // Фигура в запасе почти так же ценна, как на доске (её можно выставить куда угодно).
+      for (var p = 0; p < 4; p++) {
+        for (var t = pawn; t <= queen; t++) {
+          side[p] += pos.reserve[p * 8 + t] * Pos.value[t] * 4 ~/ 5;
+        }
       }
     }
     if (pos.mode == Mode4.teams) {

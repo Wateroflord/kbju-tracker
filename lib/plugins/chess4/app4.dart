@@ -3,9 +3,11 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../common/ui.dart';
+import 'achievements4.dart';
 import 'analysis4.dart';
 import 'board4.dart';
 import 'bot.dart';
+import 'lessons4.dart';
 import 'online4.dart';
 import 'puzzles4.dart';
 import 'review4.dart';
@@ -82,6 +84,9 @@ void showRules4(BuildContext context) {
             SizedBox(height: 14),
             Text('Шахматы 960', style: W.h2),
             Text('Фигуры первой линии перемешаны (у всех одинаково, слоны на разных цветах, король между ладьями). Рокировки нет.', style: W.body),
+            SizedBox(height: 14),
+            Text('Crazyhouse (2 на 2)', style: W.h2),
+            Text('Взятые фигуры уходят в запас союзнику. Вместо обычного хода можно выставить фигуру из своего запаса на любую пустую клетку: нажми фигуру в запасе, потом клетку. Пешку нельзя ставить на свою первую линию и туда, где она превращается.', style: W.body),
           ],
         ),
       ),
@@ -106,15 +111,24 @@ class _Chess4SetupState extends State<Chess4Setup> {
   bool rotate = true;
   Stats4? stats;
 
+  Set<String> daily = {};
+
   @override
   void initState() {
     super.initState();
+    Look4.load();
     _loadStats();
   }
 
   Future<void> _loadStats() async {
     final s = await Chess4Store.stats();
-    if (mounted) setState(() => stats = s);
+    final d = await Chess4Store.dailyDays();
+    if (mounted) {
+      setState(() {
+        stats = s;
+        daily = d;
+      });
+    }
   }
 
   Future<void> _go(Widget page) async {
@@ -155,7 +169,12 @@ class _Chess4SetupState extends State<Chess4Setup> {
                     OutlinedButton.icon(onPressed: () => _go(const Games4Screen()), icon: const Icon(Icons.history), label: const Text('Мои партии')),
                     OutlinedButton.icon(onPressed: () => _go(const Puzzles4Screen()), icon: const Icon(Icons.extension_outlined), label: const Text('Задачи')),
                     OutlinedButton.icon(onPressed: () => _go(const Online4Lobby()), icon: const Icon(Icons.public), label: const Text('По сети')),
+                    OutlinedButton.icon(onPressed: () => _go(const Lessons4Screen()), icon: const Icon(Icons.school_outlined), label: const Text('Уроки')),
+                    OutlinedButton.icon(onPressed: () => _go(const Achievements4Screen()), icon: const Icon(Icons.military_tech_outlined), label: const Text('Достижения')),
+                    OutlinedButton.icon(onPressed: () => _go(const Look4Screen()), icon: const Icon(Icons.palette_outlined), label: const Text('Вид доски')),
                   ]),
+                  const SizedBox(height: 8),
+                  _DailyTile(done: daily.contains(dayKey4(DateTime.now())), streak: Chess4Store.streakOf(daily, dayKey4(DateTime.now())), onTap: () => _go(Puzzle4Screen(index: dailyIndex(DateTime.now()), daily: true))),
                 ]),
               ),
               const SizedBox(height: 16),
@@ -167,7 +186,10 @@ class _Chess4SetupState extends State<Chess4Setup> {
                   ButtonSegment(value: Mode4.teams, icon: Icon(Icons.groups_outlined), label: Text('2 на 2')),
                 ],
                 selected: {mode},
-                onSelectionChanged: (s) => setState(() => mode = s.first),
+                onSelectionChanged: (s) => setState(() {
+                  mode = s.first;
+                  if (!variantFits(variant, mode)) variant = Variant4.classic;
+                }),
               ),
               const SizedBox(height: 6),
               Text(
@@ -178,13 +200,22 @@ class _Chess4SetupState extends State<Chess4Setup> {
               const Text('Разновидность', style: W.h2),
               const SizedBox(height: 8),
               Wrap(spacing: 8, children: [
-                for (final v in Variant4.values) ChoiceChip(label: Text(variantNames[v]!), selected: variant == v, onSelected: (_) => setState(() => variant = v)),
+                for (final v in Variant4.values)
+                  if (variantFits(v, mode)) ChoiceChip(label: Text(variantNames[v]!), selected: variant == v, onSelected: (_) => setState(() => variant = v)),
               ]),
               if (variant != Variant4.classic)
                 Padding(
                   padding: const EdgeInsets.only(top: 4),
-                  child: Text(variant == Variant4.koth ? 'Король в центре доски — сразу победа.' : 'Первая линия перемешана, рокировки нет.', style: W.small),
+                  child: Text(
+                    switch (variant) {
+                      Variant4.koth => 'Король в центре доски — сразу победа.',
+                      Variant4.crazy => 'Взятые фигуры уходят союзнику — их можно выставить на доску.',
+                      _ => 'Первая линия перемешана, рокировки нет.',
+                    },
+                    style: W.small,
+                  ),
                 ),
+              if (mode == Mode4.ffa) const Padding(padding: EdgeInsets.only(top: 4), child: Text('Crazyhouse — в режиме «2 на 2».', style: W.small)),
               const SizedBox(height: 14),
               Row(children: [
                 const Text('Часы', style: W.h2),
@@ -262,6 +293,34 @@ class _Chess4SetupState extends State<Chess4Setup> {
       ),
     );
   }
+}
+
+class _DailyTile extends StatelessWidget {
+  const _DailyTile({required this.done, required this.streak, required this.onTap});
+  final bool done;
+  final int streak;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(10),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          decoration: BoxDecoration(color: W.surface2, borderRadius: BorderRadius.circular(10), border: Border.all(color: done ? W.good : W.accent)),
+          child: Row(children: [
+            Text(done ? '✅' : '📅', style: const TextStyle(fontSize: 20)),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                done ? 'Задача дня решена · серия $streak ${daysWord(streak)}' : 'Задача дня · +5 в Winter Arc · серия $streak ${daysWord(streak)}',
+                style: W.body,
+              ),
+            ),
+            const Icon(Icons.chevron_right, color: W.muted),
+          ]),
+        ),
+      );
 }
 
 // ---------------- Общие виджеты партии ----------------
@@ -407,6 +466,12 @@ class _Chess4GameState extends State<Chess4Game> {
   int? _ratingBefore, _ratingAfter;
   int _gen = 0;
 
+  /// Crazyhouse: выбранная фигура из запаса (её ставят на клетку).
+  int? placing;
+
+  /// Я поставил двойной мат в этой партии (для достижения).
+  bool _doubleMate = false;
+
   // Часы.
   List<int>? clocks;
   int _incMs = 0;
@@ -540,14 +605,42 @@ class _Chess4GameState extends State<Chess4Game> {
     }
     names.add(game.pos.moveName(m));
     movers.add(mover);
+    Sound4.forMove(game.pos, m);
+    final logBefore = game.log.length;
     game.play(m);
+    if (mover == _me && game.log.skip(logBefore).where((l) => l.startsWith('Мат')).length >= 2) _doubleMate = true;
+    placing = null;
     _afterChange();
     if (game.over) WidgetsBinding.instance.addPostFrameCallback((_) => _finish());
+  }
+
+  /// Crazyhouse: выбрать фигуру из запаса.
+  void _pick(int t) {
+    if (game.over || thinking || !_isHuman(game.turn)) return;
+    final p = game.turn;
+    setState(() {
+      selected = null;
+      if (placing == t) {
+        placing = null;
+        targets = {};
+      } else {
+        placing = t;
+        targets = {for (final m in legal) if (isPlace(m) && placeType(m) == t && placePlayer(m) == p) mTo(m)};
+      }
+    });
   }
 
   Future<void> _tap(int s) async {
     if (game.over || thinking || !_isHuman(game.turn)) return;
     final p = game.turn;
+    if (placing != null) {
+      if (targets.contains(s)) {
+        _play(mkPlace(p, placing!, s));
+        return;
+      }
+      placing = null;
+      targets = {};
+    }
     if (selected != null && targets.contains(s)) {
       final options = legal.where((m) => mFrom(m) == selected && mTo(m) == s).toList();
       var m = options.first;
@@ -662,8 +755,39 @@ class _Chess4GameState extends State<Chess4Game> {
         _ratingBefore = before;
         _ratingAfter = st.rating;
       }
+      if (mounted) Sound4.end();
+      await _achievements();
     }
     if (mounted) _showResult();
+  }
+
+  Future<void> _achievements() async {
+    if (_me < 0 || !mounted) return;
+    final won = game.mode == Mode4.teams ? game.winners.contains(_me) : (game.winners.length == 1 && game.winners.first == _me);
+    final ids = <String>[if (_doubleMate) 'double'];
+    if (_rated) {
+      final streak = await Chess4Store.winStreak(won: won);
+      final st = await Chess4Store.stats();
+      if (won) ids.add('first_win');
+      if (st.wins >= 10) ids.add('wins10');
+      if (streak >= 3) ids.add('streak3');
+    }
+    if (won) {
+      if (widget.seats.contains(Seat.master)) ids.add('master');
+      if (game.mode == Mode4.teams) ids.add('team');
+      switch (widget.variant) {
+        case Variant4.koth:
+          ids.add('koth');
+        case Variant4.c960:
+          ids.add('c960');
+        case Variant4.crazy:
+          ids.add('crazy');
+        case Variant4.classic:
+          break;
+      }
+      if (widget.clock == 1) ids.add('blitz');
+    }
+    if (mounted) await unlockAch(context, ids);
   }
 
   void _showResult() {
@@ -760,6 +884,18 @@ class _Chess4GameState extends State<Chess4Game> {
         if (widget.variant != Variant4.classic) Text(variantNames[widget.variant]!, style: W.small, textAlign: TextAlign.center),
         if (game.log.isNotEmpty) Text(game.log.last, style: W.small.copyWith(color: W.warn), textAlign: TextAlign.center),
         if (hintText != null) Text(hintText!, style: W.small.copyWith(color: W.good), textAlign: TextAlign.center),
+        if (game.pos.variant == Variant4.crazy) ...[
+          const SizedBox(height: 6),
+          Wrap(alignment: WrapAlignment.center, spacing: 10, runSpacing: 4, children: [
+            for (var p = 0; p < 4; p++)
+              Reserve4(
+                pos: game.pos,
+                player: p,
+                selected: p == game.turn ? placing : null,
+                onPick: !game.over && p == game.turn && _isHuman(p) && !thinking ? _pick : null,
+              ),
+          ]),
+        ],
         const SizedBox(height: 4),
         MovesStrip4(names: names, movers: movers),
       ],

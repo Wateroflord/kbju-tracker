@@ -12,22 +12,24 @@ import '../util.dart';
 /// - Тренировка: завершённая тренировка — 20 (в неделю считается не больше,
 ///   чем тренировок в плане, чтобы нельзя было набить очки лишними).
 ///   Пробежка из Winter Walks (от 2 км или от 15 минут) тоже тренировка — до 3 в неделю.
+/// - Бонус: решённая «задача дня» в шахматах на четверых — +5.
 class ArcDay {
   final String day;
-  final int food, water, sleep, steps, workout;
-  const ArcDay(this.day, {this.food = 0, this.water = 0, this.sleep = 0, this.steps = 0, this.workout = 0});
+  final int food, water, sleep, steps, workout, mind;
+  const ArcDay(this.day, {this.food = 0, this.water = 0, this.sleep = 0, this.steps = 0, this.workout = 0, this.mind = 0});
 
-  int get total => food + water + sleep + steps + workout;
+  int get total => food + water + sleep + steps + workout + mind;
 
   Map<String, dynamic> toJson() =>
-      {'day': day, 'food': food, 'water': water, 'sleep': sleep, 'steps': steps, 'workout': workout};
+      {'day': day, 'food': food, 'water': water, 'sleep': sleep, 'steps': steps, 'workout': workout, if (mind > 0) 'mind': mind};
 
   bool sameAs(Map r) =>
       (r['food'] as num?)?.toInt() == food &&
       (r['water'] as num?)?.toInt() == water &&
       (r['sleep'] as num?)?.toInt() == sleep &&
       (r['steps'] as num?)?.toInt() == steps &&
-      (r['workout'] as num?)?.toInt() == workout;
+      (r['workout'] as num?)?.toInt() == workout &&
+      ((r['mind'] as num?)?.toInt() ?? 0) == mind;
 }
 
 class ArcRules {
@@ -36,6 +38,10 @@ class ArcRules {
 
   /// Дни пробежек из Winter Walks (ключи ГГГГ-ММ-ДД). Подключает реестр плагинов.
   static Iterable<String> Function()? runDays;
+
+  /// Дни, когда решена «задача дня» (шахматы на четверых), — бонус +5. Подключает реестр плагинов.
+  static Iterable<String> Function()? mindDays;
+  static const mindBonus = 5;
   static const runsPerWeek = 3;
 
   static int food(DayStatus s) => switch (s) {
@@ -80,6 +86,7 @@ List<ArcDay> arcScores(AppStore store, String from, String to) {
     ...ArcRules.countedWorkoutDays(workoutDays, store.workoutsPerWeek),
     ...ArcRules.countedWorkoutDays(ArcRules.runDays?.call() ?? const <String>[], ArcRules.runsPerWeek),
   };
+  final mind = (ArcRules.mindDays?.call() ?? const <String>[]).toSet();
   final out = <ArcDay>[];
   var d = parseKey(from);
   final end = parseKey(to);
@@ -92,6 +99,7 @@ List<ArcDay> arcScores(AppStore store, String from, String to) {
       sleep: ArcRules.sleep(life.sleepFor(k)?.hours ?? 0),
       steps: ArcRules.steps(life.steps[k] ?? 0, life.stepGoal),
       workout: counted.contains(k) ? 20 : 0,
+      mind: mind.contains(k) ? ArcRules.mindBonus : 0,
     ));
     d = addDays(d, 1);
   }

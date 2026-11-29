@@ -23,6 +23,9 @@ class MainActivity : AudioServiceFragmentActivity() {
 
     private fun takeIntent(i: Intent?) {
         if (i?.action == KbjuWidget.ACTION_PHOTO) pendingAction = "photo"
+        // Ссылка «winterkbju://chess4?…» — кнопка «Открыть в КБЖУ» в Winter Chat.
+        val data = i?.data
+        if (i?.action == Intent.ACTION_VIEW && data != null && data.scheme == "winterkbju") pendingAction = "link:$data"
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

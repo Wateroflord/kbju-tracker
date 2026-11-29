@@ -28,9 +28,12 @@ const playerNamesGen = ['красных', 'синих', 'жёлтых', 'зел�
 enum Mode4 { ffa, teams }
 
 /// Разновидности: обычные, «Царь горы» (король в центре — победа), «960» (случайная расстановка).
-enum Variant4 { classic, koth, c960 }
+enum Variant4 { classic, koth, c960, crazy }
 
-const variantNames = {Variant4.classic: 'Обычные', Variant4.koth: 'Царь горы', Variant4.c960: 'Шахматы 960'};
+const variantNames = {Variant4.classic: 'Обычные', Variant4.koth: 'Царь горы', Variant4.c960: 'Шахматы 960', Variant4.crazy: 'Crazyhouse'};
+
+/// Crazyhouse — только «2 на 2»: взятые фигуры уходят союзнику, он может выставить их на доску.
+bool variantFits(Variant4 v, Mode4 m) => v != Variant4.crazy || m == Mode4.teams;
 
 /// Центр доски для «Царя горы».
 const centerSquares = [6 * 14 + 6, 6 * 14 + 7, 7 * 14 + 6, 7 * 14 + 7];
@@ -124,10 +127,17 @@ class _Zobrist {
     for (var i = 0; i < 4; i++) {
       turn[i] = next();
     }
+    for (var i = 0; i < reserve.length; i++) {
+      reserve[i] = next();
+    }
   }
   final piece = List<int>.filled(5 * 8 * squares, 0);
   final castle = List<int>.filled(256, 0);
   final turn = List<int>.filled(4, 0);
+
+  /// Запас фигур Crazyhouse: (игрок·8 + фигура)·16 + сколько.
+  final reserve = List<int>.filled(4 * 8 * 16, 0);
+  int res(int idx, int count) => count == 0 ? 0 : reserve[idx * 16 + min(count, 15)];
   int key(int owner, int type, int sq) => piece[(owner * 8 + type) * squares + sq];
 }
 
@@ -140,6 +150,13 @@ int mFrom(int m) => m & 0xFF;
 int mTo(int m) => (m >> 8) & 0xFF;
 int mPromo(int m) => (m >> 16) & 0xF;
 bool mCastle(int m) => (m >> 20) & 1 == 1;
+
+/// Crazyhouse: «выставить фигуру из запаса». from = 200 + игрок·8 + фигура (клеток всего 196).
+const placeBase = 200;
+int mkPlace(int player, int type, int to) => mkMove(placeBase + player * 8 + type, to);
+bool isPlace(int m) => m >= 0 && mFrom(m) >= placeBase;
+int placePlayer(int m) => (mFrom(m) - placeBase) ~/ 8;
+int placeType(int m) => (mFrom(m) - placeBase) % 8;
 
 /// Начальные клетки короля и ладей каждого игрока (для рокировки).
 const kingStart = [7, 84, 188, 111]; // (0,7) (6,0) (13,6) (7,13)
@@ -157,8 +174,11 @@ const _lineStep = [1, boardN, 1, boardN];
 int _rookFor(int p, int from, int to) => rookStarts[p].firstWhere((r) => (r - from).sign == (to - from).sign);
 
 class _Undo {
-  _Undo(this.move, this.capType, this.capOwner, this.castle, this.points, this.kingSq, this.quiet, this.lastMover, this.turn, this.hash);
+  _Undo(this.move, this.capType, this.capOwner, this.castle, this.points, this.kingSq, this.quiet, this.lastMover, this.turn, this.hash, [this.resIdx = -1]);
   final int move, capType, capOwner, castle, points, kingSq, quiet, lastMover, turn, hash;
+
+  /// Crazyhouse: в чей запас (игрок·8 + фигура) ушла взятая фигура, −1 — никуда.
+  final int resIdx;
 }
 
 /// Позиция.
@@ -168,7 +188,8 @@ class Pos {
         owner = Uint8List(squares),
         out = List<bool>.filled(4, false),
         points = Int32List(4),
-        kingSq = Int16List.fromList([-1, -1, -1, -1]);
+        kingSq = Int16List.fromList([-1, -1, -1, -1]),
+        reserve = Uint8List(32);
 
   Mode4 mode;
   Variant4 variant;
@@ -182,6 +203,13 @@ class Pos {
   /// Очки FFA.
   final Int32List points;
   final Int16List kingSq;
+
+  /// Crazyhouse: запас фигур, индекс игрок·8 + фигура.
+  final Uint8List reserve;
+  int inReserve(int p, int t) => reserve[p * 8 + t];
+
+  /// Для бота: выставлять фигуры только рядом с королями соперников (иначе ходов слишком много).
+  bool placeNear = false;
 
   /// Права на рокировку: бит p*2+i — ладья rookStarts[p][i].
   int castle = 0xFF;
@@ -201,6 +229,9 @@ class Pos {
     var h = zobrist.castle[castle & 0xFF];
     for (var s = 0; s < squares; s++) {
       if (type[s] != empty) h ^= zobrist.key(owner[s], type[s], s);
+    }
+    for (var i = 0; i < 32; i++) {
+      h ^= zobrist.res(i, reserve[i]);
     }
     hash = h;
   }
@@ -242,6 +273,7 @@ class Pos {
     }
     p.points.setAll(0, points);
     p.kingSq.setAll(0, kingSq);
+    p.reserve.setAll(0, reserve);
     p.castle = castle;
     p.quiet = quiet;
     p.lastMover = lastMover;
@@ -372,6 +404,34 @@ class Pos {
     return res;
   }
 
+  /// Клетки, которые бьёт фигура на клетке s (для задач «вилка»).
+  Set<int> attacksFrom(int s) {
+    final t = type[s], o = owner[s];
+    final res = <int>{};
+    if (t == empty || o >= 4) return res;
+    switch (t) {
+      case pawn:
+        final r = rowOf(s), c = colOf(s);
+        for (final (dr, dc) in pawnCaps[o]) {
+          if (onBoard(r + dr, c + dc)) res.add(sqOf(r + dr, c + dc));
+        }
+      case knight:
+        res.addAll(_t.knights[s]);
+      case king:
+        res.addAll(_t.kings[s]);
+      default:
+        final from = t == bishop ? 4 : 0;
+        final to = t == rook ? 4 : 8;
+        for (var d = from; d < to; d++) {
+          for (final x in _t.rays[s][d]) {
+            res.add(x);
+            if (type[x] != empty) break;
+          }
+        }
+    }
+    return res;
+  }
+
   /// Кто из соперников бьёт короля игрока p (маска).
   int checkersOf(int p) {
     final k = kingSq[p];
@@ -467,6 +527,46 @@ class Pos {
           }
       }
     }
+    if (variant == Variant4.crazy && !capturesOnly) _places(p, out);
+  }
+
+  /// Crazyhouse: выставить фигуру из запаса на пустую клетку.
+  /// Пешку — не на свою первую линию и не туда, где она уже превращается.
+  void _places(int p, List<int> out) {
+    var any = false;
+    for (var t = pawn; t <= queen; t++) {
+      if (reserve[p * 8 + t] > 0) any = true;
+    }
+    if (!any) return;
+    final near = placeNear ? _nearEnemyKings(p) : null;
+    final promoRank = this.promoRank;
+    for (var s = 0; s < squares; s++) {
+      if (type[s] != empty || !isValidSquare(s)) continue;
+      if (near != null && !near.contains(s)) continue;
+      for (var t = pawn; t <= queen; t++) {
+        if (reserve[p * 8 + t] == 0) continue;
+        if (t == pawn) {
+          final r = rankFor(p, s);
+          if (r < 1 || r >= promoRank) continue;
+        }
+        out.add(mkPlace(p, t, s));
+      }
+    }
+  }
+
+  /// Клетки вокруг королей соперников (на 2 клетки) — туда бот выставляет фигуры.
+  Set<int> _nearEnemyKings(int p) {
+    final res = <int>{};
+    for (var q = 0; q < 4; q++) {
+      if (!enemies(p, q) || out[q] || kingSq[q] < 0) continue;
+      final r0 = rowOf(kingSq[q]), c0 = colOf(kingSq[q]);
+      for (var r = r0 - 2; r <= r0 + 2; r++) {
+        for (var c = c0 - 2; c <= c0 + 2; c++) {
+          if (onBoard(r, c)) res.add(sqOf(r, c));
+        }
+      }
+    }
+    return res;
   }
 
   void _castles(int p, List<int> out) {
@@ -494,10 +594,19 @@ class Pos {
   /// Сделать ход (без смены очереди и проверок выбывания — это делает Game4/поиск).
   void make(int m) {
     final from = mFrom(m), to = mTo(m), promo = mPromo(m);
+    if (from >= placeBase) {
+      _makePlace(m);
+      return;
+    }
     final p = owner[from];
     final ty = type[from];
-    _undo.add(_Undo(m, type[to], owner[to], castle, points[p], kingSq[p], quiet, lastMover, turn, hash));
     final capType = type[to], capOwner = owner[to];
+    // Crazyhouse: взятая фигура уходит в запас союзника (ферзь из пешки — пешкой).
+    var resIdx = -1;
+    if (variant == Variant4.crazy && capType != empty && capOwner != deadOwner) {
+      resIdx = ((p + 2) % 4) * 8 + (capType == queen1 ? pawn : capType);
+    }
+    _undo.add(_Undo(m, capType, capOwner, castle, points[p], kingSq[p], quiet, lastMover, turn, hash, resIdx));
     final oldCastle = castle;
     var h = hash ^ zobrist.key(p, ty, from);
     if (capType != empty) h ^= zobrist.key(capOwner, capType, to);
@@ -529,6 +638,25 @@ class Pos {
       }
     }
     if (castle != oldCastle) h ^= zobrist.castle[oldCastle & 0xFF] ^ zobrist.castle[castle & 0xFF];
+    if (resIdx >= 0) {
+      h ^= zobrist.res(resIdx, reserve[resIdx]);
+      reserve[resIdx]++;
+      h ^= zobrist.res(resIdx, reserve[resIdx]);
+    }
+    hash = h;
+    lastMover = p;
+  }
+
+  void _makePlace(int m) {
+    final p = placePlayer(m), t = placeType(m), to = mTo(m);
+    final idx = p * 8 + t;
+    _undo.add(_Undo(m, empty, 0, castle, points[p], kingSq[p], quiet, lastMover, turn, hash));
+    var h = hash ^ zobrist.res(idx, reserve[idx]);
+    reserve[idx]--;
+    h ^= zobrist.res(idx, reserve[idx]) ^ zobrist.key(p, t, to);
+    type[to] = t;
+    owner[to] = p;
+    quiet = t == pawn ? 0 : quiet + 1;
     hash = h;
     lastMover = p;
   }
@@ -537,6 +665,18 @@ class Pos {
     final u = _undo.removeLast();
     final m = u.move;
     final from = mFrom(m), to = mTo(m);
+    if (from >= placeBase) {
+      reserve[placePlayer(m) * 8 + placeType(m)]++;
+      type[to] = empty;
+      owner[to] = 0;
+      castle = u.castle;
+      quiet = u.quiet;
+      lastMover = u.lastMover;
+      turn = u.turn;
+      hash = u.hash;
+      return;
+    }
+    if (u.resIdx >= 0) reserve[u.resIdx]--;
     final p = owner[to];
     final moved = mPromo(m) != 0 ? pawn : type[to];
     type[from] = moved;
@@ -646,6 +786,10 @@ class Pos {
       'p': points.toList(),
       'c': castle,
       'b': b.toString(),
+      if (reserve.any((x) => x > 0))
+        'r': [
+          for (var p = 0; p < 4; p++) [for (var t = pawn; t <= queen; t++) ...List.filled(reserve[p * 8 + t], _typeLetters[t])].join(),
+        ],
     };
     return codePrefix + base64Url.encode(utf8.encode(jsonEncode(j))).replaceAll('=', '');
   }
@@ -703,6 +847,13 @@ class Pos {
         p.points[x] = (pts[x] as num).toInt();
       }
       p.castle = (j['c'] as num? ?? 0).toInt();
+      final res = j['r'] as List? ?? const [];
+      for (var q = 0; q < 4 && q < res.length; q++) {
+        for (final ch in '${res[q]}'.split('')) {
+          final t = _typeLetters.indexOf(ch);
+          if (t >= pawn && t <= queen) p.reserve[q * 8 + t]++;
+        }
+      }
       p.findKings();
       p.rehash();
       return p;
@@ -716,6 +867,10 @@ class Pos {
 
   String moveName(int m) {
     final from = mFrom(m), to = mTo(m);
+    if (from >= placeBase) {
+      final letter = const ['', '', 'К', 'С', 'Л', 'Ф', 'Кр', 'Ф'][placeType(m)];
+      return '$letter@${squareName(to)}';
+    }
     final ty = type[from];
     if (mCastle(m)) return _isShortSide(owner[from], to) ? 'O-O' : 'O-O-O';
     final letter = const ['', '', 'К', 'С', 'Л', 'Ф', 'Кр', 'Ф'][ty];
@@ -838,6 +993,7 @@ class Game4 {
     }
     pos.points.setAll(0, p.points);
     pos.kingSq.setAll(0, p.kingSq);
+    pos.reserve.setAll(0, p.reserve);
     pos.castle = p.castle;
     pos.quiet = p.quiet;
     pos.lastMover = p.lastMover;

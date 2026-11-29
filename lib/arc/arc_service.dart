@@ -250,7 +250,7 @@ class ArcService extends ChangeNotifier {
         'perPage': '500',
         'page': '$page',
         'expand': 'user',
-        'fields': 'day,total,food,water,sleep,steps,workout,user,expand.user.name,expand.user.username',
+        'fields': 'day,total,food,water,sleep,steps,workout,mind,user,expand.user.name,expand.user.username',
       });
       final r = await http.get(q, headers: _auth).timeout(const Duration(seconds: 20));
       if (r.statusCode != 200) throw _err(r, 'Не удалось загрузить рейтинг (${r.statusCode})');
@@ -260,7 +260,7 @@ class ArcService extends ChangeNotifier {
         all.add({
           'day': '${it['day']}',
           'total': (it['total'] as num?)?.toInt() ?? 0,
-          for (final c in const ['food', 'water', 'sleep', 'steps', 'workout']) c: (it[c] as num?)?.toInt() ?? 0,
+          for (final c in const ['food', 'water', 'sleep', 'steps', 'workout', 'mind']) c: (it[c] as num?)?.toInt() ?? 0,
           'user': '${it['user']}',
           'name': '${u['name'] ?? ''}'.trim().isNotEmpty ? '${u['name']}' : '${u['username'] ?? '?'}',
         });

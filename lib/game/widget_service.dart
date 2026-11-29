@@ -13,6 +13,7 @@ import '../screens/add_food_screen.dart';
 import '../store.dart';
 import '../util.dart';
 import '../i18n/i18n.dart';
+import '../plugins/chess4/links4.dart';
 
 /// Приём пищи по времени суток (для кнопки «📷 Еда» на виджете).
 Meal mealForNow([DateTime? now]) {
@@ -65,7 +66,10 @@ class WidgetService with WidgetsBindingObserver {
         }
       }
       final a = await _ch.invokeMethod<String>('takeAction');
-      if (a == 'photo' && store.profile != null) {
+      if (a != null && a.startsWith('link:')) {
+        // Ссылка из Winter Chat: «Открыть в КБЖУ» (шахматы на четверых).
+        await Links4.open(a.substring(5));
+      } else if (a == 'photo' && store.profile != null) {
         await WinterShell.switchTo('kbju');
         NavigatorState? nav;
         for (var i = 0; i < 30 && (nav = kbjuNavKey.currentState) == null; i++) {

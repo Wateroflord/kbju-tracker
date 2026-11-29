@@ -7,6 +7,7 @@ import '../common/ui.dart';
 import 'board4.dart';
 import 'bot.dart';
 import 'rules.dart';
+import 'share4.dart';
 
 /// Полоска оценки: середина — равенство, заполнено цветом стороны — насколько ей лучше.
 class EvalBar4 extends StatelessWidget {
@@ -66,6 +67,7 @@ class _Chess4AnalysisState extends State<Chess4Analysis> {
   @override
   void initState() {
     super.initState();
+    Look4.load();
     pos = widget.start.copy();
     bottom = widget.bottom;
     _refreshOut();
@@ -374,6 +376,11 @@ class _Chess4AnalysisState extends State<Chess4Analysis> {
         const SizedBox(height: 2),
         for (var p = 0; p < 4; p++)
           if (!pos.out[p]) _side(p),
+        if (pos.variant == Variant4.crazy)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: Wrap(spacing: 10, runSpacing: 4, children: [for (var p = 0; p < 4; p++) Reserve4(pos: pos, player: p)]),
+          ),
         const Text(
           'По 3 лучших хода за каждую сторону. Оценка — с точки зрения этой стороны, если бы ходила она. Глаз — скрыть стрелки; оставь одну сторону, чтобы увидеть все её 3 хода.',
           style: W.small,
@@ -432,12 +439,13 @@ class _Chess4AnalysisState extends State<Chess4Analysis> {
           selected: {pos.mode},
           onSelectionChanged: (s) {
             pos.mode = s.first;
+            if (!variantFits(pos.variant, pos.mode)) pos.variant = Variant4.classic;
             _changed(resetCastle: false);
           },
         ),
         const SizedBox(height: 6),
         Wrap(spacing: 6, children: [
-          for (final v in Variant4.values)
+          for (final v in Variant4.values.where((v) => variantFits(v, pos.mode)))
             ChoiceChip(
               label: Text(variantNames[v]!),
               selected: pos.variant == v,
@@ -498,6 +506,9 @@ class _Chess4AnalysisState extends State<Chess4Analysis> {
                 case 'share':
                   _share();
                   return;
+                case 'chat':
+                  shareToChat(context, text: '♟ Позиция для разбора\n${pos.toCode()}');
+                  return;
                 case 'paste':
                   _paste();
                   return;
@@ -515,6 +526,7 @@ class _Chess4AnalysisState extends State<Chess4Analysis> {
               _changed();
             },
             itemBuilder: (_) => const [
+              PopupMenuItem(value: 'chat', child: Text('Отправить в Winter Chat')),
               PopupMenuItem(value: 'share', child: Text('Скопировать код позиции')),
               PopupMenuItem(value: 'paste', child: Text('Вставить код позиции')),
               PopupMenuItem(value: 'start', child: Text('Начальная расстановка')),

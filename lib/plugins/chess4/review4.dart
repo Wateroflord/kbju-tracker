@@ -3,11 +3,15 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'dart:math' as math;
+
 import '../common/ui.dart';
+import 'achievements4.dart';
 import 'analysis4.dart';
 import 'board4.dart';
 import 'bot.dart';
 import 'rules.dart';
+import 'share4.dart';
 import 'store4.dart';
 
 /// Оценка сыгранного хода.
@@ -43,6 +47,71 @@ Mark4 classify(MoveJudgement j, int played) {
 }
 
 const reviewLevel = BotLevel('Разбор', 8, 600, 0);
+
+/// Шанс на победу по оценке (в сотых пешки) — как на lichess / chess.com.
+double winPct(int cp) {
+  final c = cp.clamp(-2000, 2000);
+  return 50 + 50 * (2 / (1 + math.exp(-0.00368208 * c)) - 1);
+}
+
+/// Точность хода (0–100): насколько упал шанс на победу.
+double moveAccuracy(MoveJudgement j, int played) {
+  if (j.best.move == played) return 100;
+  final drop = winPct(j.best.score) - winPct(j.playedScore);
+  if (drop <= 0) return 100;
+  return (103.1668 * math.exp(-0.04354 * drop) - 3.1669).clamp(0, 100).toDouble();
+}
+
+/// Точность игрока по разобранным ходам (null — ходов нет).
+double? accuracyOf(Map<int, MoveJudgement> judged, List<int> moves, List<int> movers, int player) {
+  final xs = [
+    for (final e in judged.entries)
+      if (e.key < moves.length && movers[e.key] == player && !isDrop(moves[e.key])) moveAccuracy(e.value, moves[e.key]),
+  ];
+  if (xs.isEmpty) return null;
+  return xs.reduce((a, b) => a + b) / xs.length;
+}
+
+/// График оценки: у каждого цвета своя линия (оценка с его точки зрения на его ходах).
+class _EvalGraph extends CustomPainter {
+  _EvalGraph(this.points, this.total, this.cur);
+  final Map<int, List<(int, int)>> points; // игрок → (номер хода, оценка)
+  final int total, cur;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final mid = size.height / 2;
+    canvas.drawRect(Offset.zero & size, Paint()..color = W.surface2);
+    canvas.drawLine(Offset(0, mid), Offset(size.width, mid), Paint()..color = W.border);
+    if (total > 0 && cur > 0) {
+      final x = size.width * (cur - 0.5) / total;
+      canvas.drawLine(Offset(x, 0), Offset(x, size.height), Paint()..color = W.muted.withValues(alpha: 0.6));
+    }
+    for (final e in points.entries) {
+      if (e.value.length < 2) continue;
+      final path = Path();
+      for (final (i, (ply, score)) in e.value.indexed) {
+        final x = size.width * (ply + 0.5) / math.max(1, total);
+        final y = mid - (score.clamp(-1000, 1000) / 1000) * (mid - 2);
+        if (i == 0) {
+          path.moveTo(x, y);
+        } else {
+          path.lineTo(x, y);
+        }
+      }
+      canvas.drawPath(
+        path,
+        Paint()
+          ..color = armyColors[e.key]
+          ..strokeWidth = 2
+          ..style = PaintingStyle.stroke,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _EvalGraph old) => true;
+}
 
 String _date(DateTime d) => '${d.day.toString().padLeft(2, '0')}.${d.month.toString().padLeft(2, '0')} ${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
 
@@ -202,7 +271,7 @@ class _Review4ScreenState extends State<Review4Screen> {
   bool onlyMine = false;
   bool running = false;
   int _gen = 0;
-  double get _detailsHeight => (onlyMine && me >= 0 ? 1 : 4) * 22.0 + (me >= 0 ? 48 : 0) + 40 + (running ? 30 : 0);
+  double get _detailsHeight => (onlyMine && me >= 0 ? 1 : 4) * 22.0 + (me >= 0 ? 48 : 0) + 150 + (running ? 30 : 0);
   Timer? _auto;
   final _list = ScrollController();
 
@@ -252,6 +321,42 @@ class _Review4ScreenState extends State<Review4Screen> {
       setState(() => judged[i] = j);
     }
     if (mounted && gen == _gen) setState(() => running = false);
+    // Достижение «Снайпер»: своя точность 90%+ (хотя бы 10 разобранных ходов).
+    if (me >= 0 && mounted) {
+      final mine = [for (final e in judged.entries) if (e.key < n && movers[e.key] == me) e.key];
+      final acc = accuracyOf(judged, moves, movers, me);
+      if (mine.length >= 10 && acc != null && acc >= 90) await unlockAch(context, ['accuracy90']);
+    }
+  }
+
+  bool _gifBusy = false;
+
+  Future<void> _gif() async {
+    if (_gifBusy) return;
+    setState(() => _gifBusy = true);
+    toast(context, 'Делаю GIF партии…');
+    try {
+      final path = await gameGif(positions, moves, bottom: me >= 0 ? me : red);
+      if (!mounted) return;
+      final what = await showModalBottomSheet<String>(
+        context: context,
+        builder: (c) => SafeArea(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            const Padding(padding: EdgeInsets.all(14), child: Text('GIF готов', style: W.h2)),
+            ListTile(leading: const Icon(Icons.chat_outlined), title: const Text('Отправить в Winter Chat'), onTap: () => Navigator.pop(c, 'chat')),
+            ListTile(leading: const Icon(Icons.share_outlined), title: const Text('Поделиться…'), onTap: () => Navigator.pop(c, 'share')),
+          ]),
+        ),
+      );
+      if (!mounted) return;
+      final text = '♟ Партия на четверых: ${widget.game.result}';
+      if (what == 'chat') await shareToChat(context, text: text, filePath: path);
+      if (what == 'share') await shareSystem(path, text: text);
+    } catch (e) {
+      if (mounted) toast(context, 'Не получилось сделать GIF: $e');
+    } finally {
+      if (mounted) setState(() => _gifBusy = false);
+    }
   }
 
   void _go(int to) {
@@ -317,11 +422,34 @@ class _Review4ScreenState extends State<Review4Screen> {
             SizedBox(width: 84, child: Text(p == me ? '${playerNames[p]} (ты)' : playerNames[p], style: W.small, overflow: TextOverflow.ellipsis)),
             for (final k in [Mark4.best, Mark4.inaccuracy, Mark4.mistake, Mark4.blunder])
               Padding(
-                padding: const EdgeInsets.only(right: 10),
+                padding: const EdgeInsets.only(right: 8),
                 child: Text('${markSigns[k]!.isEmpty ? '✓' : markSigns[k]} ${counts[p][k]}', style: W.small.copyWith(color: markColors[k], fontWeight: FontWeight.w800)),
               ),
+            const Spacer(),
+            if (accuracyOf(judged, moves, movers, p) case final acc?)
+              Text('${acc.round()}%', style: W.body.copyWith(fontWeight: FontWeight.w900, color: acc >= 85 ? W.good : (acc >= 65 ? W.warn : W.bad))),
           ]),
         ),
+      const Text('Справа — точность: 100% — все ходы лучшие (как на chess.com).', style: W.small),
+      const SizedBox(height: 6),
+      SizedBox(
+        height: 70,
+        child: CustomPaint(
+          size: Size.infinite,
+          painter: _EvalGraph(
+            {
+              for (final p in who)
+                p: [
+                  for (final i in judged.keys.toList()..sort())
+                    if (i < n && movers[i] == p) (i, judged[i]!.best.score),
+                ],
+            },
+            n,
+            cur,
+          ),
+        ),
+      ),
+      const Text('График оценки: выше середины — этой стороне лучше.', style: W.small),
     ]);
   }
 
@@ -445,12 +573,22 @@ class _Review4ScreenState extends State<Review4Screen> {
             onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => Chess4Analysis(start: pos.copy(), bottom: bottom))),
           ),
           IconButton(
-            tooltip: 'Скопировать код позиции',
-            icon: const Icon(Icons.share_outlined),
-            onPressed: () async {
-              await Clipboard.setData(ClipboardData(text: pos.toCode()));
-              if (context.mounted) toast(context, 'Код позиции скопирован — вставь в Winter Chat');
+            tooltip: 'GIF партии',
+            icon: _gifBusy ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.gif_box_outlined),
+            onPressed: _gif,
+          ),
+          PopupMenuButton<String>(
+            onSelected: (v) async {
+              if (v == 'copy') {
+                await Clipboard.setData(ClipboardData(text: pos.toCode()));
+                if (context.mounted) toast(context, 'Код позиции скопирован — вставь в Winter Chat');
+              }
+              if (v == 'chat' && context.mounted) await shareToChat(context, text: '♟ Позиция из партии\n${pos.toCode()}');
             },
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: 'chat', child: Text('Отправить позицию в Winter Chat')),
+              PopupMenuItem(value: 'copy', child: Text('Скопировать код позиции')),
+            ],
           ),
         ],
       ),

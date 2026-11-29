@@ -93,6 +93,20 @@ if _main_act and "ACTION_SHOW_PERMISSIONS_RATIONALE" not in _main_act.group(0):
     text = re.sub(r"(<activity[^>]*android:name=\"\.MainActivity\"[\s\S]*?)(</activity>)",
                   lambda m: m.group(1) + rationale + "        " + m.group(2), text, count=1)
 
+# Ссылки «winterkbju://…» из Winter Chat (шахматы на четверых: «Открыть в КБЖУ»).
+_main_act = re.search(r"<activity[^>]*android:name=\".MainActivity\"[\s\S]*?</activity>", text)
+if _main_act and "winterkbju" not in _main_act.group(0):
+    links = (
+        "            <intent-filter>\n"
+        '                <action android:name="android.intent.action.VIEW"/>\n'
+        '                <category android:name="android.intent.category.DEFAULT"/>\n'
+        '                <category android:name="android.intent.category.BROWSABLE"/>\n'
+        '                <data android:scheme="winterkbju"/>\n'
+        "            </intent-filter>\n"
+    )
+    text = re.sub(r"(<activity[^>]*android:name=\".MainActivity\"[\s\S]*?)(</activity>)",
+                  lambda m: m.group(1) + links + "        " + m.group(2), text, count=1)
+
 if "ViewPermissionUsageActivity" not in text:
     alias = (
         "        <activity-alias\n"

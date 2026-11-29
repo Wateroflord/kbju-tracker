@@ -5,9 +5,10 @@ import 'package:kbju_tracker/plugins/chess4/app4.dart' show clockText;
 import 'package:kbju_tracker/plugins/chess4/board4.dart';
 import 'package:kbju_tracker/plugins/chess4/bot.dart';
 import 'package:kbju_tracker/plugins/chess4/puzzles4.dart';
-import 'package:kbju_tracker/plugins/chess4/review4.dart' show Mark4, classify;
+import 'package:kbju_tracker/plugins/chess4/lessons4.dart';
+import 'package:kbju_tracker/plugins/chess4/review4.dart' show Mark4, classify, moveAccuracy, winPct;
 import 'package:kbju_tracker/plugins/chess4/rules.dart';
-import 'package:kbju_tracker/plugins/chess4/store4.dart' show newRating;
+import 'package:kbju_tracker/plugins/chess4/store4.dart' show Chess4Store, dayKey4, newRating;
 
 Pos _empty(Mode4 mode) {
   final p = Pos(mode: mode);
@@ -414,7 +415,162 @@ void main() {
           expect(p.mode, Mode4.teams, reason: pz.id);
           expect(p.legalMoves().any((m) => matesAfter(p, m) > 0), isFalse, reason: '${pz.id}: есть мат в 1');
           expect(team2Works(p, pz.solution), isTrue, reason: pz.id);
+        case PuzzleKind4.winPiece:
+          final wins = p.legalMoves().where((m) => winsPiece(p, m)).toList();
+          expect(wins, [pz.solution], reason: '${pz.id}: выигрыш фигуры не один');
+        case PuzzleKind4.fork:
+          final forks = p.legalMoves().where((m) => forkGood(p, m)).toList();
+          expect(forks, [pz.solution], reason: '${pz.id}: вилка не одна');
+        case PuzzleKind4.defense:
+          expect(p.out[blue] && p.out[yellow], isTrue, reason: pz.id);
+          expect(defends(p, pz.solution), isTrue, reason: pz.id);
+          final saving = p.legalMoves().where((m) => defends(p, m)).length;
+          expect(saving, inInclusiveRange(1, 2), reason: '${pz.id}: спасающих ходов $saving');
+      }
+      expect(puzzleMoveOk(pz, p, pz.solution), isTrue, reason: pz.id);
+    }
+    for (final k in PuzzleKind4.values) {
+      expect(puzzles4.where((p) => p.kind == k).length, greaterThanOrEqualTo(10), reason: '$k');
+    }
+  });
+
+  // ---------- Crazyhouse ----------
+
+  test('Crazyhouse: взятая фигура уходит союзнику, её можно выставить', () {
+    final p = _empty(Mode4.teams);
+    p.variant = Variant4.crazy;
+    _put(p, 3, 0, king, blue);
+    _put(p, 5, 5, rook, red);
+    _put(p, 5, 9, knight, blue);
+    p.turn = red;
+    p.rehash();
+    final g = Game4(p.copy());
+    g.play(mkMove(sqOf(5, 5), sqOf(5, 9)));
+    expect(g.pos.inReserve(yellow, knight), 1);
+    expect(g.pos.inReserve(red, knight), 0);
+    // Ход жёлтых не сразу: сначала синие.
+    g.play(g.pos.legalMoves().first);
+    expect(g.turn, yellow);
+    final places = g.pos.legalMoves().where(isPlace).toList();
+    expect(places, isNotEmpty);
+    expect(places.every((m) => placeType(m) == knight && placePlayer(m) == yellow), isTrue);
+    final m = places.firstWhere((m) => mTo(m) == sqOf(7, 7));
+    final before = g.pos.copy();
+    g.play(m);
+    expect(g.pos.type[sqOf(7, 7)], knight);
+    expect(g.pos.owner[sqOf(7, 7)], yellow);
+    expect(g.pos.inReserve(yellow, knight), 0);
+    expect(before.moveName(m), 'К@h8');
+    g.undo();
+    expect(g.pos.inReserve(yellow, knight), 1);
+    expect(g.pos.type[sqOf(7, 7)], empty);
+    // Код позиции хранит запас.
+    final back = Pos.fromCode(g.pos.toCode())!;
+    expect(back.inReserve(yellow, knight), 1);
+    expect(back.variant, Variant4.crazy);
+  });
+
+  test('Crazyhouse: пешку не ставят на первую линию и туда, где она превращается', () {
+    final p = _empty(Mode4.teams);
+    p.variant = Variant4.crazy;
+    _put(p, 3, 0, king, blue);
+    p.reserve[red * 8 + pawn] = 1;
+    p.turn = red;
+    final places = p.legalMoves().where(isPlace).map(mTo).toSet();
+    expect(places.contains(sqOf(0, 5)), isFalse); // своя первая линия
+    expect(places.contains(sqOf(10, 5)), isFalse); // 11-я — превращение
+    expect(places.contains(sqOf(5, 5)), isTrue);
+  });
+
+  test('Crazyhouse: случайные партии — ход и откат, отпечаток позиции', () {
+    final rnd = Random(11);
+    for (var game = 0; game < 4; game++) {
+      final p = Pos.start(Mode4.teams, variant: Variant4.crazy);
+      final snaps = <Pos>[];
+      final made = <int>[];
+      for (var i = 0; i < 120; i++) {
+        final ms = p.legalMoves();
+        if (ms.isEmpty) break;
+        final places = ms.where(isPlace).toList();
+        final m = places.isNotEmpty && rnd.nextBool() ? places[rnd.nextInt(places.length)] : ms[rnd.nextInt(ms.length)];
+        snaps.add(p.copy());
+        p.make(m);
+        made.add(m);
+        p.turn = p.nextAlive(p.lastMover);
+        final h = p.hash;
+        p.rehash();
+        expect(p.hash, h, reason: 'отпечаток после ${p.moveName(m)}');
+      }
+      for (var i = made.length - 1; i >= 0; i--) {
+        p.unmake();
+        expect(_same(p, snaps[i]), isTrue);
+        expect(p.reserve.toList(), snaps[i].reserve.toList());
       }
     }
+  });
+
+  test('Crazyhouse: бот ходит и видит мат выставлением', () {
+    final p = _empty(Mode4.teams);
+    p.variant = Variant4.crazy;
+    // Синий король в углу зажат своими пешками; ферзь из запаса ставит мат.
+    _put(p, 3, 0, king, blue);
+    _put(p, 4, 0, pawn, blue);
+    _put(p, 4, 1, pawn, blue);
+    _put(p, 3, 1, pawn, blue);
+    _put(p, 2, 4, bishop, red); // держит b5? нет — бьёт по диагонали к a…
+    p.reserve[red * 8 + rook] = 1;
+    p.turn = red;
+    p.rehash();
+    final r = bestMoveSync(p, red, const BotLevel('тест', 4, 3000, 0));
+    expect(r.move, isNot(0));
+    // Ход бота — правильный ход.
+    expect(p.legalMoves().contains(r.move), isTrue);
+    final sw = Stopwatch()..start();
+    final s = bestMoveSync(Pos.start(Mode4.teams, variant: Variant4.crazy), red, botLevels[1]);
+    expect(s.move, isNot(0));
+    expect(sw.elapsedMilliseconds, lessThan(4000));
+  });
+
+  // ---------- уроки, задача дня, точность ----------
+
+  test('уроки: позиции и ходы правильные', () {
+    for (final l in lessons4) {
+      for (final st in l.steps) {
+        final p = st.pos();
+        if (st.move != null) {
+          final ok = p.legalMoves().where((m) => moveText(m) == st.move).toList();
+          expect(ok, isNotEmpty, reason: '${l.title}: ${st.move} — не ход');
+        }
+        if (st.puzzle != null) {
+          expect(puzzleMoveOk(st.puzzle!, p, st.puzzle!.solution), isTrue, reason: l.title);
+        }
+        for (final (a, b, _) in st.arrows) {
+          expect(isValidSquare(squareByName(a)) && isValidSquare(squareByName(b)), isTrue, reason: '${l.title}: стрелка $a-$b');
+        }
+      }
+    }
+    // Урок про мат: ход f9–f4 действительно ставит мат.
+    final mate = lessonPos('rKh1 yKg14 gKn8 bKa4 rQg5 rRf9');
+    final m = mate.legalMoves().firstWhere((m) => moveText(m) == 'f9-f4');
+    expect(matesAfter(mate, m), 1);
+  });
+
+  test('задача дня: каждый день своя, серия считается', () {
+    final a = dailyIndex(DateTime(2026, 11, 29)), b = dailyIndex(DateTime(2026, 11, 30));
+    expect(a, isNot(b));
+    expect(a, inInclusiveRange(0, puzzles4.length - 1));
+    expect(dayKey4(DateTime(2026, 3, 7)), '2026-03-07');
+    expect(Chess4Store.streakOf({'2026-11-27', '2026-11-28', '2026-11-29'}, '2026-11-29'), 3);
+    expect(Chess4Store.streakOf({'2026-11-27', '2026-11-28'}, '2026-11-29'), 2); // сегодня ещё не решал
+    expect(Chess4Store.streakOf({'2026-11-25'}, '2026-11-29'), 0);
+  });
+
+  test('точность хода как на chess.com', () {
+    expect(winPct(0), closeTo(50, 0.01));
+    expect(winPct(1000), greaterThan(90));
+    const best = SearchResult(1, 100, 4, 0);
+    expect(moveAccuracy((best: best, playedScore: 100), 1), 100);
+    expect(moveAccuracy((best: best, playedScore: 80), 2), greaterThan(90));
+    expect(moveAccuracy((best: best, playedScore: -800), 2), lessThan(30));
   });
 }

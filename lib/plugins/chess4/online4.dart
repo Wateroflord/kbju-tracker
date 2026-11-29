@@ -11,12 +11,14 @@ import '../../kbju_app.dart';
 import '../../screens/arc_screen.dart';
 import '../common/ui.dart';
 import '../shell.dart';
+import 'achievements4.dart';
 import 'app4.dart' show MovesStrip4, PlayerChips4, askPromo4, clockOptions, showRules4;
 import 'board4.dart';
 import 'bot.dart';
 import 'review4.dart';
 import 'rules.dart';
 import 'store4.dart';
+import 'tourn4.dart';
 
 // ---------------- Сервер ----------------
 
@@ -41,10 +43,21 @@ class Table4 {
         result = '${j['result'] ?? ''}',
         seats = [for (final s in (j['seats'] as List? ?? const [])) Seat4.fromJson(s as Map)],
         state = Map<String, dynamic>.from(j['state'] as Map? ?? const {}),
-        winners = [for (final w in (j['winners'] as List? ?? const [])) (w as num).toInt()];
+        winners = [for (final w in (j['winners'] as List? ?? const [])) (w as num).toInt()],
+        rematch = '${j['rematch'] ?? ''}',
+        tournament = '${j['tournament'] ?? ''}',
+        round = (j['round'] as num?)?.toInt() ?? 0,
+        watching = {for (final w in (j['watching'] as List? ?? const [])) '$w'},
+        chat = [
+          for (final c in (j['chat'] as List? ?? const []).whereType<Map>())
+            (u: '${c['u'] ?? ''}', name: '${c['name'] ?? ''}', text: '${c['text'] ?? ''}', at: (c['at'] as num?)?.toInt() ?? 0),
+        ];
 
   final Map j;
-  final String id, host, status, result;
+  final String id, host, status, result, rematch, tournament;
+  final int round;
+  final Set<String> watching;
+  final List<({String u, String name, String text, int at})> chat;
   final int seq;
   final List<Seat4> seats;
   final Map<String, dynamic> state;
@@ -77,6 +90,7 @@ class Table4 {
   }
 
   String names(String me) => [for (final s in seats) if (s.u.isNotEmpty && s.u != me) s.name].join(', ');
+  String get allNames => [for (final s in seats) if (s.u.isNotEmpty) s.name].join(', ');
 }
 
 class TopRow4 {
@@ -197,6 +211,56 @@ class Online4 {
     }));
   }
 
+  /// Сообщение или эмодзи за столом.
+  Future<Table4> say(String id, String text) async => _game(await _req('POST', '/api/wc/chess4/say', {'id': id, 'text': text}));
+
+  /// Реванш тем же составом (новая начальная позиция — для «960»).
+  Future<Table4> rematch(Table4 t) async {
+    final start = Pos.start(t.mode, variant: t.variant).toCode();
+    return _game(await _req('POST', '/api/wc/chess4/rematch', {'id': t.id, 'start': start}));
+  }
+
+  // ---------- турниры ----------
+
+  Future<List<Tourn4>> tourns() async {
+    final j = await _req('GET', '/api/wc/chess4/tourns');
+    return [for (final t in (j['items'] as List? ?? const [])) Tourn4(t as Map)];
+  }
+
+  Tourn4 _tourn(dynamic j) => Tourn4((j as Map)['tourn'] as Map);
+
+  Future<Tourn4> tournCreate({
+    required String name,
+    required Mode4 mode,
+    required Variant4 variant,
+    required int clock,
+    required int rounds,
+    required int bot,
+    required List<String> invite,
+    String chat = '',
+  }) async {
+    final (label, min, inc) = clockOptions[clock];
+    return _tourn(await _req('POST', '/api/wc/chess4/tourn/create', {
+      'name': name,
+      'mode': mode.index,
+      'variant': variant.index,
+      'minutes': min,
+      'inc': inc,
+      'clock': min == 0 ? '' : label,
+      'rounds': rounds,
+      'bot': bot,
+      'starts': [for (var r = 0; r < rounds; r++) Pos.start(mode, variant: variant).toCode()],
+      'invite': invite,
+      'chat': chat,
+    }));
+  }
+
+  Future<Tourn4> tournJoin(String id) async => _tourn(await _req('POST', '/api/wc/chess4/tourn/join', {'id': id}));
+  Future<Tourn4> tournStart(String id) async => _tourn(await _req('POST', '/api/wc/chess4/tourn/start', {'id': id}));
+  Future<void> tournLeave(String id) async {
+    await _req('POST', '/api/wc/chess4/tourn/leave', {'id': id});
+  }
+
   Future<List<TopRow4>> top() async {
     final j = await _req('GET', '/api/wc/chess4/top');
     return [
@@ -292,7 +356,8 @@ class _Online4LobbyState extends State<Online4Lobby> {
     final invites = tables.where((t) => t.open && t.seatOf(me) < 0).toList();
     final waiting = tables.where((t) => t.open && t.seatOf(me) >= 0).toList();
     final playing = tables.where((t) => t.playing && t.seatOf(me) >= 0).toList();
-    final done = tables.where((t) => t.done).toList();
+    final live = tables.where((t) => t.playing && t.seatOf(me) < 0).toList();
+    final done = tables.where((t) => t.done && t.seatOf(me) >= 0).toList();
     return Scaffold(
       appBar: AppBar(title: const Text('На четверых по сети'), actions: [
         IconButton(tooltip: 'Правила', onPressed: () => showRules4(context), icon: const Icon(Icons.help_outline)),
@@ -326,6 +391,25 @@ class _Online4LobbyState extends State<Online4Lobby> {
             const WCard(child: Text('Сервер Winter Chat пока не умеет шахматы на четверых. Обнови сервер на ноутбуке через Winter Hub — и попробуй снова.', style: W.body))
           else ...[
             if (error != null) Padding(padding: const EdgeInsets.only(bottom: 10), child: WCard(borderColor: W.bad, child: Text(error!, style: W.body))),
+            WCard(
+              onTap: () async {
+                await Navigator.of(context).push(MaterialPageRoute(builder: (_) => const Tourns4Screen()));
+                _load(quiet: true);
+              },
+              padding: const EdgeInsets.all(12),
+              child: const Row(children: [
+                Text('🏟', style: TextStyle(fontSize: 26)),
+                SizedBox(width: 12),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text('Турниры друзей', style: W.h2),
+                    Text('Несколько партий подряд, таблица очков и итоги в Winter Chat', style: W.small),
+                  ]),
+                ),
+                Icon(Icons.chevron_right, color: W.muted),
+              ]),
+            ),
+            const SizedBox(height: 4),
             if (invites.isNotEmpty) ...[
               const Section('Тебя зовут'),
               for (final t in invites) _row(t, '${t.names(me)} · ${t.about}', 'Свободных мест: ${t.freeSeats}', highlight: true),
@@ -334,6 +418,10 @@ class _Online4LobbyState extends State<Online4Lobby> {
               const Section('Идут'),
               for (final t in playing)
                 _row(t, t.about, t.seats[t.turn].u == me ? 'Твой ход ♟' : 'Ходят ${playerNames[t.turn].toLowerCase()} · ${t.names(me)}'),
+            ],
+            if (live.isNotEmpty) ...[
+              const Section('Смотреть, как играют друзья'),
+              for (final t in live) _row(t, '👀 ${t.allNames}', '${t.about}${t.tournament.isNotEmpty ? ' · турнир, раунд ${t.round + 1}' : ''}'),
             ],
             if (waiting.isNotEmpty) ...[
               const Section('Ждут игроков'),
@@ -480,11 +568,15 @@ class _NewTable4ScreenState extends State<NewTable4Screen> {
             ButtonSegment(value: Mode4.teams, label: Text('2 на 2')),
           ],
           selected: {mode},
-          onSelectionChanged: (s) => setState(() => mode = s.first),
+          onSelectionChanged: (s) => setState(() {
+            mode = s.first;
+            if (!variantFits(variant, mode)) variant = Variant4.classic;
+          }),
         ),
         const SizedBox(height: 10),
         Wrap(spacing: 8, children: [
-          for (final v in Variant4.values) ChoiceChip(label: Text(variantNames[v]!), selected: variant == v, onSelected: (_) => setState(() => variant = v)),
+          for (final v in Variant4.values)
+            if (variantFits(v, mode)) ChoiceChip(label: Text(variantNames[v]!), selected: variant == v, onSelected: (_) => setState(() => variant = v)),
         ]),
         const SizedBox(height: 6),
         Row(children: [
@@ -565,6 +657,8 @@ class _NewTable4ScreenState extends State<NewTable4Screen> {
 
 // ---------------- Партия по сети ----------------
 
+const quickEmoji4 = ['👍', '😂', '😱', '🔥', '🤝', '👏', 'гг'];
+
 class Online4Game extends StatefulWidget {
   const Online4Game({super.key, required this.tableId, this.initial});
   final String tableId;
@@ -581,20 +675,26 @@ class _Online4GameState extends State<Online4Game> with WidgetsBindingObserver {
   String? error;
   bool sending = false, thinking = false;
   int? selected;
+  int? placing;
   Set<int> targets = {};
   List<int> legal = [];
   Timer? _poll, _tick;
   int _botSeq = -1, _flagSeq = -1;
   bool _shownResult = false;
+  int _seenChat = 0;
+  bool _chatOpen = false;
+  final _chatCtl = TextEditingController();
 
   String get me => svc.me;
   int get mySeat => t?.seatOf(me) ?? -1;
+  bool get spectator => mySeat < 0;
 
   @override
   void initState() {
     super.initState();
+    Look4.load();
     WidgetsBinding.instance.addObserver(this);
-    if (widget.initial != null) _apply(widget.initial!);
+    if (widget.initial != null) _apply(widget.initial!, first: true);
     _refresh();
     _poll = Timer.periodic(const Duration(milliseconds: 1500), (_) => _refresh());
     _tick = Timer.periodic(const Duration(milliseconds: 250), (_) => _onTick());
@@ -605,6 +705,7 @@ class _Online4GameState extends State<Online4Game> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _poll?.cancel();
     _tick?.cancel();
+    _chatCtl.dispose();
     super.dispose();
   }
 
@@ -625,20 +726,29 @@ class _Online4GameState extends State<Online4Game> with WidgetsBindingObserver {
     }
   }
 
-  void _apply(Table4 n) {
+  void _apply(Table4 n, {bool first = false}) {
     final old = t;
+    final oldGame = game;
     t = n;
     if (old == null || old.seq != n.seq || game == null) {
       game = n.start.isEmpty ? null : replayGame(n.start, n.moves);
       if (game == null && n.start.isNotEmpty) error = 'Не получилось повторить партию — обнови приложение';
       selected = null;
+      placing = null;
       targets = {};
       legal = game == null || game!.over || !n.playing ? const [] : game!.pos.legalMoves();
+      // Звук нового хода (своего — тоже: он подтверждён сервером).
+      final g = game;
+      if (!first && old != null && g != null && oldGame != null && n.moves.length == old.moves.length + 1 && g.history.isNotEmpty) {
+        final m = n.moves.last;
+        if (!isDrop(m)) Sound4.forMove(g.history.last, m);
+      }
     }
+    if (first) _seenChat = n.chat.length;
     if (mounted) setState(() {});
     if (n.done && !_shownResult) {
       _shownResult = true;
-      WidgetsBinding.instance.addPostFrameCallback((_) => _finished());
+      if (!first || old == null) WidgetsBinding.instance.addPostFrameCallback((_) => _finished());
     }
     _maybeBot();
   }
@@ -669,7 +779,7 @@ class _Online4GameState extends State<Online4Game> with WidgetsBindingObserver {
     final c = _clocks;
     if (c != null) {
       // Время вышло: первый из людей ставит флаг (остальные — чуть позже, если он молчит).
-      if (c[tt.turn] < -_myRank * 1500 && _flagSeq != tt.seq && !sending) {
+      if (!spectator && c[tt.turn] < -_myRank * 1500 && _flagSeq != tt.seq && !sending) {
         _flagSeq = tt.seq;
         _send(dropCode(tt.turn, timeout: true));
         return;
@@ -680,7 +790,7 @@ class _Online4GameState extends State<Online4Game> with WidgetsBindingObserver {
 
   Future<void> _maybeBot() async {
     final tt = t, g = game;
-    if (tt == null || g == null || !tt.playing || g.over || mySeat < 0) return;
+    if (tt == null || g == null || !tt.playing || g.over || spectator) return;
     final s = tt.seats[tt.turn];
     if (!s.isBot || _botSeq == tt.seq) return;
     _botSeq = tt.seq;
@@ -720,9 +830,27 @@ class _Online4GameState extends State<Online4Game> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _tap(int s) async {
+  bool get _myTurn {
     final tt = t, g = game;
-    if (tt == null || g == null || !tt.playing || g.over || sending || g.turn != mySeat) return;
+    return tt != null && g != null && tt.playing && !g.over && !sending && g.turn == mySeat;
+  }
+
+  Future<void> _tap(int s) async {
+    final g = game;
+    if (g == null || !_myTurn) return;
+    if (placing != null) {
+      if (targets.contains(s)) {
+        final m = mkPlace(mySeat, placing!, s);
+        setState(() {
+          placing = null;
+          targets = {};
+        });
+        await _send(m);
+        return;
+      }
+      placing = null;
+      targets = {};
+    }
     if (selected != null && targets.contains(s)) {
       final options = legal.where((m) => mFrom(m) == selected && mTo(m) == s).toList();
       var m = options.first;
@@ -751,9 +879,23 @@ class _Online4GameState extends State<Online4Game> with WidgetsBindingObserver {
     }
   }
 
+  void _pick(int type) {
+    if (!_myTurn) return;
+    setState(() {
+      selected = null;
+      if (placing == type) {
+        placing = null;
+        targets = {};
+      } else {
+        placing = type;
+        targets = {for (final m in legal) if (isPlace(m) && placeType(m) == type && placePlayer(m) == mySeat) mTo(m)};
+      }
+    });
+  }
+
   Future<void> _resign() async {
     final tt = t;
-    if (tt == null || mySeat < 0 || game == null || game!.pos.out[mySeat]) return;
+    if (tt == null || spectator || game == null || game!.pos.out[mySeat]) return;
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -766,6 +908,33 @@ class _Online4GameState extends State<Online4Game> with WidgetsBindingObserver {
       ),
     );
     if (ok == true) await _send(dropCode(mySeat, timeout: false));
+  }
+
+  Future<void> _say(String text) async {
+    final tx = text.trim();
+    if (tx.isEmpty) return;
+    try {
+      final n = await svc.say(widget.tableId, tx);
+      _chatCtl.clear();
+      _seenChat = n.chat.length;
+      _apply(n);
+    } catch (e) {
+      if (mounted) toast(context, '$e');
+    }
+  }
+
+  Future<void> _rematch() async {
+    final tt = t;
+    if (tt == null) return;
+    try {
+      var n = await svc.rematch(tt);
+      // Сесть на своё прежнее место, если оно свободно.
+      if (n.seatOf(me) < 0 && mySeat >= 0 && mySeat < n.seats.length && n.seats[mySeat].free) n = await svc.join(n.id, mySeat);
+      if (!mounted) return;
+      await Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => Online4Game(tableId: n.id, initial: n)));
+    } catch (e) {
+      if (mounted) toast(context, '$e');
+    }
   }
 
   SavedGame4? _record() {
@@ -791,9 +960,14 @@ class _Online4GameState extends State<Online4Game> with WidgetsBindingObserver {
   Future<void> _finished() async {
     final rec = _record();
     if (rec == null || !mounted) return;
+    Sound4.end();
     if (mySeat >= 0) {
       final saved = await Chess4Store.games();
       if (!saved.any((g) => g.id == rec.id)) await Chess4Store.addGame(rec);
+      final tt = t!;
+      final won = tt.mode == Mode4.teams ? tt.winners.contains(mySeat) : (tt.winners.length == 1 && tt.winners.first == mySeat);
+      final humans = tt.seats.where((s) => s.u.isNotEmpty).length;
+      if (mounted) await unlockAch(context, [if (humans >= 2) 'online', if (humans >= 2 && won) 'online_win']);
     }
     if (!mounted) return;
     showDialog<void>(
@@ -809,6 +983,14 @@ class _Online4GameState extends State<Online4Game> with WidgetsBindingObserver {
             },
             child: const Text('Разбор'),
           ),
+          if (mySeat >= 0 && (t?.tournament ?? '').isEmpty)
+            TextButton(
+              onPressed: () {
+                Navigator.pop(ctx);
+                _rematch();
+              },
+              child: const Text('Реванш'),
+            ),
           FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('OK')),
         ],
       ),
@@ -873,7 +1055,53 @@ class _Online4GameState extends State<Online4Game> with WidgetsBindingObserver {
         const SizedBox(height: 8),
         OutlinedButton.icon(onPressed: _leave, icon: const Icon(Icons.logout), label: Text(host ? 'Убрать стол' : 'Встать из-за стола')),
       ],
+      const SizedBox(height: 16),
+      _chatPanel(tt),
     ]);
+  }
+
+  Widget _chatPanel(Table4 tt) {
+    final last = tt.chat.length > 6 ? tt.chat.sublist(tt.chat.length - 6) : tt.chat;
+    return WCard(
+      padding: const EdgeInsets.all(10),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+        Row(children: [
+          const Text('Чат стола', style: W.h2),
+          const Spacer(),
+          if (tt.watching.isNotEmpty) Text('👀 ${tt.watching.length}', style: W.small),
+        ]),
+        if (last.isEmpty) const Padding(padding: EdgeInsets.symmetric(vertical: 4), child: Text('Сообщений пока нет', style: W.small)),
+        for (final c in last)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 2),
+            child: Text.rich(TextSpan(children: [
+              TextSpan(text: '${c.u == me ? 'Ты' : c.name}: ', style: W.small.copyWith(fontWeight: FontWeight.w800, color: _colorOf(tt, c.u))),
+              TextSpan(text: c.text, style: W.body),
+            ])),
+          ),
+        const SizedBox(height: 6),
+        Wrap(spacing: 4, runSpacing: 4, children: [
+          for (final e in quickEmoji4)
+            ActionChip(visualDensity: VisualDensity.compact, label: Text(e), onPressed: () => _say(e)),
+        ]),
+        Row(children: [
+          Expanded(
+            child: TextField(
+              controller: _chatCtl,
+              maxLength: 200,
+              decoration: const InputDecoration(hintText: 'Сообщение столу', counterText: '', isDense: true),
+              onSubmitted: _say,
+            ),
+          ),
+          IconButton(onPressed: () => _say(_chatCtl.text), icon: const Icon(Icons.send)),
+        ]),
+      ]),
+    );
+  }
+
+  Color _colorOf(Table4 tt, String u) {
+    final i = tt.seatOf(u);
+    return i < 0 ? W.muted : armyColors[i];
   }
 
   @override
@@ -891,7 +1119,7 @@ class _Online4GameState extends State<Online4Game> with WidgetsBindingObserver {
     final names = [for (final s in tt.seats) _seatLabel(s, me)];
     final moves = tt.moves;
     final hist = g.history;
-    final lastM = moves.lastWhere((m) => m > 0, orElse: () => 0);
+    final lastM = moves.lastWhere((m) => m >= 0, orElse: () => -1);
     final moverNames = <String>[];
     final movers = <int>[];
     for (var i = 0; i < moves.length && i < hist.length; i++) {
@@ -899,7 +1127,7 @@ class _Online4GameState extends State<Online4Game> with WidgetsBindingObserver {
       movers.add(isDrop(m) ? dropPlayer(m) : hist[i].turn);
       moverNames.add(isDrop(m) ? (dropTimeout(m) ? 'время' : 'сдались') : hist[i].moveName(m));
     }
-    final myTurn = tt.playing && !g.over && g.turn == mySeat;
+    final myTurn = _myTurn;
     final status = g.over || tt.done
         ? (tt.result.isNotEmpty ? tt.result : g.result)
         : myTurn
@@ -907,16 +1135,18 @@ class _Online4GameState extends State<Online4Game> with WidgetsBindingObserver {
             : tt.seats[g.turn].isBot
                 ? '${playerNames[g.turn]}: бот думает…'
                 : 'Ходит ${names[g.turn]}';
+    final unread = tt.chat.length - _seenChat;
     final board = Board4(
       pos: g.pos,
       bottom: mySeat >= 0 ? mySeat : red,
       selected: selected,
       targets: targets,
-      lastFrom: lastM == 0 ? null : mFrom(lastM),
-      lastTo: lastM == 0 ? null : mTo(lastM),
+      lastFrom: lastM < 0 ? null : mFrom(lastM),
+      lastTo: lastM < 0 ? null : mTo(lastM),
       danger: myTurn ? g.pos.hanging(mySeat) : const <int>{},
       onTap: _tap,
     );
+    final lastChat = tt.chat.isEmpty ? null : tt.chat.last;
     final info = Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -924,18 +1154,43 @@ class _Online4GameState extends State<Online4Game> with WidgetsBindingObserver {
         PlayerChips4(pos: g.pos, names: names, over: g.over || tt.done, clocks: _clocks, thinking: thinking ? g.turn : -1),
         const SizedBox(height: 8),
         Text(status, style: W.h2, textAlign: TextAlign.center),
-        Text(tt.about, style: W.small, textAlign: TextAlign.center),
+        Text(
+          '${tt.about}${spectator ? ' · ты зритель' : ''}${tt.tournament.isNotEmpty ? ' · турнир, раунд ${tt.round + 1}' : ''}${tt.watching.length > 1 ? ' · смотрят: ${tt.watching.length}' : ''}',
+          style: W.small,
+          textAlign: TextAlign.center,
+        ),
         if (g.log.isNotEmpty) Text(g.log.last, style: W.small.copyWith(color: W.warn), textAlign: TextAlign.center),
         if (error != null) Text(error!, style: W.small.copyWith(color: W.bad), textAlign: TextAlign.center),
         if (sending) const Padding(padding: EdgeInsets.only(top: 4), child: LinearProgressIndicator()),
+        if (g.pos.variant == Variant4.crazy) ...[
+          const SizedBox(height: 6),
+          Wrap(alignment: WrapAlignment.center, spacing: 10, runSpacing: 4, children: [
+            for (var p = 0; p < 4; p++)
+              Reserve4(pos: g.pos, player: p, selected: p == mySeat ? placing : null, onPick: p == mySeat && myTurn ? _pick : null),
+          ]),
+        ],
+        if (lastChat != null && !_chatOpen)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text('💬 ${lastChat.u == me ? 'Ты' : lastChat.name}: ${lastChat.text}', style: W.small, textAlign: TextAlign.center, maxLines: 1, overflow: TextOverflow.ellipsis),
+          ),
         const SizedBox(height: 4),
         MovesStrip4(names: moverNames, movers: movers),
+        if (_chatOpen) ...[const SizedBox(height: 8), _chatPanel(tt)],
       ],
     );
     return Scaffold(
       appBar: AppBar(
         title: Text(tt.mode == Mode4.ffa ? 'FFA · по сети' : '2 на 2 · по сети'),
         actions: [
+          IconButton(
+            tooltip: 'Чат стола',
+            onPressed: () => setState(() {
+              _chatOpen = !_chatOpen;
+              _seenChat = tt.chat.length;
+            }),
+            icon: Badge(isLabelVisible: unread > 0 && !_chatOpen, label: Text('$unread'), child: const Icon(Icons.chat_bubble_outline)),
+          ),
           if (tt.done)
             IconButton(
               tooltip: 'Разбор партии',
@@ -948,10 +1203,12 @@ class _Online4GameState extends State<Online4Game> with WidgetsBindingObserver {
           PopupMenuButton<String>(
             onSelected: (v) {
               if (v == 'resign') _resign();
+              if (v == 'rematch') _rematch();
               if (v == 'rules') showRules4(context);
             },
             itemBuilder: (_) => [
-              if (tt.playing && mySeat >= 0 && !g.pos.out[mySeat]) const PopupMenuItem(value: 'resign', child: Text('Сдаться')),
+              if (tt.playing && !spectator && !g.pos.out[mySeat]) const PopupMenuItem(value: 'resign', child: Text('Сдаться')),
+              if (tt.done && !spectator && tt.tournament.isEmpty) PopupMenuItem(value: 'rematch', child: Text(tt.rematch.isEmpty ? 'Реванш' : 'Сесть за реванш')),
               const PopupMenuItem(value: 'rules', child: Text('Правила')),
             ],
           ),
@@ -963,7 +1220,14 @@ class _Online4GameState extends State<Online4Game> with WidgetsBindingObserver {
           if (wide) {
             return Row(children: [
               Expanded(child: Padding(padding: const EdgeInsets.all(8), child: Center(child: board))),
-              SizedBox(width: 340, child: Padding(padding: const EdgeInsets.all(12), child: SingleChildScrollView(child: info))),
+              SizedBox(width: 360, child: Padding(padding: const EdgeInsets.all(12), child: SingleChildScrollView(child: info))),
+            ]);
+          }
+          if (_chatOpen) {
+            return ListView(padding: const EdgeInsets.all(8), children: [
+              AspectRatio(aspectRatio: 1, child: board),
+              const SizedBox(height: 8),
+              info,
             ]);
           }
           return Column(children: [

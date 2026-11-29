@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -13,10 +15,15 @@ import 'plugins/registry.dart';
 import 'plugins/shell.dart';
 import 'package:winter_core/winter_core.dart';
 import 'arc/arc_service.dart';
+import 'plugins/chess4/links4.dart';
 
-Future<void> main() => runWinterApp(repo: 'kbju-tracker', appName: 'КБЖУ Трекер', body: _main);
+Future<void> main(List<String> args) async {
+  // Windows: ссылка «Открыть в КБЖУ» из Winter Chat, а КБЖУ уже открыт — передаём ссылку ему.
+  if (await Links4.forwardToRunning(args)) exit(0);
+  await runWinterApp(repo: 'kbju-tracker', appName: 'КБЖУ Трекер', body: () => _main(args));
+}
 
-Future<void> _main() async {
+Future<void> _main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
   final store = AppStore();
   await store.load();
@@ -49,4 +56,5 @@ Future<void> _main() async {
   // плагин включается сам (один раз: если потом выключить, сам больше не включится).
   if (store.life.learnCards.values.any((m) => m.isNotEmpty)) await PluginHost.I.enableOnce('language');
   runApp(WinterCrashBanner(child: StoreScope(store: store, child: const WinterShell())));
+  Links4.startWindows(args);
 }

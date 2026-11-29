@@ -26,6 +26,7 @@ import 'shifts/app.dart' as shifts;
 import 'walks/app.dart' as walks;
 import 'walks/run.dart' as walks_run;
 import 'walks/run_model.dart' as walks_run_model;
+import 'chess4/store4.dart' as chess4_store;
 
 /// Плагин супер-приложения: бывшее отдельное приложение Winter.
 class WinterPlugin {
@@ -234,4 +235,8 @@ void connectPluginsToKbju({
   ArcRules.runDays = () => walks_run_model.arcRunDays(walks_run.RunStore.I.runs);
   walks_run.RunStore.onChanged = arcSync;
   walks_run.RunStore.I.load().then((_) => arcSync?.call());
+  // Задача дня в шахматах на четверых — бонус +5 в Winter Arc.
+  ArcRules.mindDays = () => chess4_store.Chess4Store.dailyDaysCache;
+  chess4_store.Chess4Store.onDaily = arcSync;
+  chess4_store.Chess4Store.warmUp();
 }

@@ -119,6 +119,8 @@ class Stats4 {
   }
 }
 
+String dayKey4(DateTime d) => '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
 /// Ожидаемый результат по Эло.
 double expected(int me, int other) => 1 / (1 + pow(10, (other - me) / 400));
 
@@ -200,6 +202,80 @@ class Chess4Store {
     j['stats'] = st.toJson();
     await _save();
     return st;
+  }
+
+  // ---------- задача дня ----------
+
+  /// Дни (ГГГГ-ММ-ДД), когда решена задача дня, — для бонуса в Winter Arc (читается синхронно).
+  static Set<String> dailyDaysCache = {};
+
+  /// Задачу дня решили — отправить очки Winter Arc (подключает реестр плагинов).
+  static void Function()? onDaily;
+
+  static Future<void> warmUp() async {
+    final j = await _load();
+    dailyDaysCache = {for (final d in (j['daily'] as List? ?? const [])) '$d'};
+  }
+
+  static Future<Set<String>> dailyDays() async {
+    await warmUp();
+    return dailyDaysCache;
+  }
+
+  /// Отметить задачу дня решённой. Возвращает серию дней подряд.
+  static Future<int> markDaily(String day) async {
+    final j = await _load();
+    final set = {for (final d in (j['daily'] as List? ?? const [])) '$d', day};
+    final list = set.toList()..sort();
+    j['daily'] = list.length > 400 ? list.sublist(list.length - 400) : list;
+    await _save();
+    dailyDaysCache = set;
+    onDaily?.call();
+    return streakOf(set, day);
+  }
+
+  /// Серия: сколько дней подряд (до [today] включительно или до вчера) решена задача дня.
+  static int streakOf(Set<String> days, String today) {
+    var d = DateTime.parse(today);
+    if (!days.contains(dayKey4(d))) d = d.subtract(const Duration(days: 1));
+    var n = 0;
+    while (days.contains(dayKey4(d))) {
+      n++;
+      d = d.subtract(const Duration(days: 1));
+    }
+    return n;
+  }
+
+  // ---------- достижения и уроки ----------
+
+  static Future<Set<String>> achievements() async => {for (final x in ((await _load())['ach'] as List? ?? const [])) '$x'};
+
+  /// Открыть достижения. Возвращает новые (которых ещё не было).
+  static Future<List<String>> unlock(Iterable<String> ids) async {
+    final j = await _load();
+    final have = {for (final x in (j['ach'] as List? ?? const [])) '$x'};
+    final fresh = [for (final id in ids) if (!have.contains(id)) id];
+    if (fresh.isEmpty) return const [];
+    j['ach'] = [...have, ...fresh];
+    await _save();
+    return fresh;
+  }
+
+  static Future<Set<String>> lessonsDone() async => {for (final x in ((await _load())['lessons'] as List? ?? const [])) '$x'};
+
+  static Future<void> markLesson(String id) async {
+    final j = await _load();
+    j['lessons'] = {for (final x in (j['lessons'] as List? ?? const [])) '$x', id}.toList();
+    await _save();
+  }
+
+  /// Побед подряд против ботов (для достижения).
+  static Future<int> winStreak({required bool won}) async {
+    final j = await _load();
+    final n = won ? ((j['winStreak'] as num?)?.toInt() ?? 0) + 1 : 0;
+    j['winStreak'] = n;
+    await _save();
+    return n;
   }
 
   // ---------- задачи ----------

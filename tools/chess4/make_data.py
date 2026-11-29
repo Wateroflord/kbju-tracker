@@ -1,5 +1,6 @@
 # Собирает lib/plugins/chess4/puzzles4_data.dart из найденных задач.
-# Сначала: python3 gen.py m1ffa 40 120; python3 gen.py m1teams 25 120; python3 gen_double.py 420 7; python3 gen.py team2 14 400
+# Сначала: python3 gen.py m1ffa 40 120; python3 gen.py m1teams 25 120; python3 gen_double.py 420 7; python3 gen.py team2 14 400;
+# python3 gen_more.py win 25 200; python3 gen_more.py fork 25 400; python3 gen_more.py defense 20 500
 import json, sys
 
 src = sys.argv[1] if len(sys.argv) > 1 else '/tmp/gen4'
@@ -13,12 +14,15 @@ groups = [
     ('mate1Teams', 't1', sorted(load('m1teams'), key=lambda x: x.get('checks', 0))),
     ('doubleMate', 'dm', sorted(load('double2'), key=lambda x: x.get('checks', 0))),
     ('team2', 't2', load('team2')),
+    ('winPiece', 'wp', load('win')),
+    ('fork', 'fk', load('fork')),
+    ('defense', 'df', load('defense')),
 ]
 lines = [
     '// Сгенерировано tools/chess4/make_data.py — не править руками.',
     '// Каждая задача проверена тестом test/plugins/chess4_test.dart.',
     '',
-    'enum PuzzleKind4 { mate1, mate1Teams, doubleMate, team2 }',
+    'enum PuzzleKind4 { mate1, mate1Teams, doubleMate, team2, winPiece, fork, defense }',
     '',
     'class Puzzle4 {',
     '  const Puzzle4(this.id, this.kind, this.code, this.solution, {this.reply = 0});',
@@ -28,7 +32,7 @@ lines = [
     '  /// Позиция (код WC4POS), ходят красные.',
     '  final String code;',
     '',
-    '  /// Ход-решение (первый ход для «мата в 2»).',
+    '  /// Ход-решение (первый ход для «мата в 2»; для «защиты» — один из спасающих).',
     '  final int solution;',
     '',
     '  /// Пример ответа синих (для «мата в 2»).',

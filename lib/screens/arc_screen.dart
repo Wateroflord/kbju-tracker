@@ -225,6 +225,7 @@ class _ArcScreenState extends State<ArcScreen> {
             _part(tr('Сон'), mine.sleep, 20),
             _part(tr('Шаги'), mine.steps, 20),
             _part(tr('Тренировка'), mine.workout, 20),
+            if (mine.mind > 0) _part(tr('Задача дня'), mine.mind, ArcRules.mindBonus),
           ]),
           _challenge(arc),
           SectionLabel(tr('Рейтинг')),
