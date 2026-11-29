@@ -155,11 +155,11 @@ adb shell input keyevent 4; sleep 2
 $UI tap "Вид доски" >/dev/null; sleep 2
 $UI tap "Дерево" >/dev/null; sleep 1
 shot 27_chess4_look 1
-$UI has "Звуки ходов" && step "chess4 look OK" || step "chess4 look FAIL"
+$UI has "Фигуры" && step "chess4 look OK" || step "chess4 look FAIL"
 adb shell input keyevent 4; sleep 2
-$UI tap "Задача дня" >/dev/null; sleep 3
+$UI tap "Задача дня ·" >/dev/null; sleep 3
 shot 28_chess4_daily 1
-$UI has "Задача дня" && step "chess4 daily OK" || step "chess4 daily FAIL"
+$UI has "Подсказка" && step "chess4 daily OK" || step "chess4 daily FAIL"
 adb shell input keyevent 4; sleep 2
 $UI tapscroll "Играть" && step "chess4 play OK" || step "chess4 play FAIL"
 sleep 4
