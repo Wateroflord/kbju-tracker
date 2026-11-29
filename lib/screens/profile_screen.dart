@@ -88,6 +88,8 @@ class ProfileScreen extends StatelessWidget {
             const _AiCard(),
             SectionLabel(tr('Резервная копия')),
             const BackupCard(),
+            const SizedBox(height: 10),
+            const CloudBackupCard(),
             SectionLabel(tr('Данные')),
             const _DataCard(),
             const SizedBox(height: 16),

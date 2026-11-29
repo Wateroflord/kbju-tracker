@@ -15,6 +15,7 @@ import 'plugins/registry.dart';
 import 'plugins/shell.dart';
 import 'package:winter_core/winter_core.dart';
 import 'arc/arc_service.dart';
+import 'cloud_backup.dart';
 import 'plugins/chess4/links4.dart';
 
 Future<void> main(List<String> args) async {
@@ -30,6 +31,7 @@ Future<void> _main(List<String> args) async {
   store.applyLang();
   await ArcService.I.load(store);
   ArcService.I.sync(store); // Winter Arc: отправить очки и обновить рейтинг (в фоне)
+  CloudBackup.autoIfDue(store); // копия на сервер Winter Chat раз в сутки (в фоне)
   // Шаги, напоминания и виджет есть только на телефоне.
   if (isAndroid) {
     StepsService.instance.init(store);

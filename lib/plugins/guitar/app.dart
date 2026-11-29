@@ -15,6 +15,8 @@ import '../common/ui.dart';
 import '../common/wav.dart';
 import 'chords.dart';
 import 'pitch.dart';
+import 'practice_screen.dart';
+import 'rhythm_screen.dart';
 import 'sound.dart';
 
 const _accent = Color(0xFFFFB35C);
@@ -65,7 +67,10 @@ class _HomeState extends State<_Home> {
   @override
   void initState() {
     super.initState();
-    GuitarStore.load().then((_) => mounted ? setState(() => loaded = true) : null);
+    GuitarStore.load().then((_) {
+      Practice.load();
+      if (mounted) setState(() => loaded = true);
+    });
   }
 
   @override
@@ -77,7 +82,8 @@ class _HomeState extends State<_Home> {
           TunerScreen(active: tab == 0),
           MetronomeScreen(active: tab == 1),
           const ChordsScreen(),
-          const ChangesTrainer(),
+          const RhythmMenu(),
+          PracticeScreen(active: tab == 4),
         ]),
       ),
       bottomNavigationBar: NavigationBar(
@@ -88,7 +94,8 @@ class _HomeState extends State<_Home> {
           NavigationDestination(icon: Icon(Icons.tune), label: 'Тюнер'),
           NavigationDestination(icon: Icon(Icons.av_timer), label: 'Метроном'),
           NavigationDestination(icon: Icon(Icons.grid_on), label: 'Аккорды'),
-          NavigationDestination(icon: Icon(Icons.swap_horiz), label: 'Тренажёр'),
+          NavigationDestination(icon: Icon(Icons.sports_esports), label: 'Игра'),
+          NavigationDestination(icon: Icon(Icons.local_fire_department), label: 'Практика'),
         ],
       ),
     );
@@ -500,6 +507,7 @@ class _MetronomeScreenState extends State<MetronomeScreen> {
   void dispose() {
     _ui?.cancel();
     _restart?.cancel();
+    Practice.stop('metronome');
     _player.dispose();
     super.dispose();
   }
@@ -522,6 +530,7 @@ class _MetronomeScreenState extends State<MetronomeScreen> {
         final b = (_clock.elapsedMilliseconds / spb).floor() % beats;
         if (b != beat && mounted) setState(() => beat = b);
       });
+      Practice.start('metronome');
       setState(() => playing = true);
     } catch (e) {
       if (mounted) toast(context, 'Звук не запустился: $e');
@@ -531,6 +540,7 @@ class _MetronomeScreenState extends State<MetronomeScreen> {
   Future<void> _stopPlay() async {
     _ui?.cancel();
     _clock.stop();
+    Practice.stop('metronome');
     await _player.stop();
     if (mounted) {
       setState(() {
@@ -728,6 +738,7 @@ class _ChangesTrainerState extends State<ChangesTrainer> {
   @override
   void dispose() {
     _t?.cancel();
+    Practice.stop('trainer');
     super.dispose();
   }
 
@@ -738,6 +749,7 @@ class _ChangesTrainerState extends State<ChangesTrainer> {
       running = true;
       finished = false;
     });
+    Practice.start('trainer');
     _t?.cancel();
     _t = Timer.periodic(const Duration(seconds: 1), (t) {
       setState(() => left--);
@@ -748,6 +760,7 @@ class _ChangesTrainerState extends State<ChangesTrainer> {
 
   Future<void> _finish() async {
     _t?.cancel();
+    Practice.stop('trainer');
     HapticFeedback.heavyImpact();
     final record = count > best;
     if (record) await GuitarStore.set(_key, count);

@@ -261,3 +261,41 @@ String untilText(DateTime at, DateTime now, {DateTime? endsAt}) {
   final days = DateTime.utc(day.year, day.month, day.day).difference(DateTime.utc(today.year, today.month, today.day)).inDays;
   return switch (days) { 0 => 'сегодня', 1 => 'завтра', _ => 'через $days дн.' };
 }
+
+// ───── Календарь телефона / ПК ─────
+
+String _icsTime(DateTime d) =>
+    '${d.year.toString().padLeft(4, '0')}${d.month.toString().padLeft(2, '0')}${d.day.toString().padLeft(2, '0')}'
+    'T${d.hour.toString().padLeft(2, '0')}${d.minute.toString().padLeft(2, '0')}00';
+
+String _icsText(String s) => s.replaceAll('\\', '\\\\').replaceAll(';', '\\;').replaceAll(',', '\\,').replaceAll('\n', '\\n');
+
+/// Файл .ics со сменами начиная с [from] (время — местное, как на телефоне).
+/// [remindMin] > 0 — напоминание календаря перед сменой.
+String shiftsIcs(List<Shift> shifts, {required DateTime from, String title = 'Смена', int remindMin = 0}) {
+  final b = StringBuffer()
+    ..write('BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Winter//Shifts//RU\r\nCALSCALE:GREGORIAN\r\n');
+  for (final sh in shifts.where((x) => !x.endsAt.isBefore(from))) {
+    b
+      ..write('BEGIN:VEVENT\r\n')
+      ..write('UID:${sh.id}@winter-shifts\r\n')
+      ..write('DTSTAMP:${_icsTime(DateTime.now().toUtc())}Z\r\n')
+      ..write('DTSTART:${_icsTime(sh.startsAt)}\r\n')
+      ..write('DTEND:${_icsTime(sh.endsAt)}\r\n')
+      ..write('SUMMARY:${_icsText(sh.note.isEmpty ? title : '$title · ${sh.note}')}\r\n');
+    if (remindMin > 0) {
+      b.write('BEGIN:VALARM\r\nACTION:DISPLAY\r\nDESCRIPTION:${_icsText(title)}\r\nTRIGGER:-PT${remindMin}M\r\nEND:VALARM\r\n');
+    }
+    b.write('END:VEVENT\r\n');
+  }
+  b.write('END:VCALENDAR\r\n');
+  return b.toString();
+}
+
+/// Ссылка «добавить в Google Календарь» для одной смены.
+Uri googleCalendarLink(Shift sh, {String title = 'Смена'}) => Uri.https('calendar.google.com', '/calendar/render', {
+      'action': 'TEMPLATE',
+      'text': sh.note.isEmpty ? title : '$title · ${sh.note}',
+      'dates': '${_icsTime(sh.startsAt)}/${_icsTime(sh.endsAt)}',
+    });
+
