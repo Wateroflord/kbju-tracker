@@ -258,7 +258,7 @@ Map<String, String> colorsOfGame(ch.Chess g) => {
         for (var r = 1; r <= 8; r++)
           '${'abcdefgh'[f]}$r': switch (g.get('${'abcdefgh'[f]}$r')) {
             null => '.',
-            final p? => p.color == ch.Color.WHITE ? 'w' : 'b',
+            final p => p.color == ch.Color.WHITE ? 'w' : 'b',
           },
     };
 
@@ -281,11 +281,11 @@ String? matchMove(String fen, Map<String, String> seen, {String Function(String 
   final still = diffCount(colorsOfGame(g), seen);
   if (still == 0) return '';
   final scored = <(String, int)>[];
-  for (final m in g.moves({'verbose': true})) {
-    final mm = m as Map;
-    final uci = '${mm['from']}${mm['to']}${mm['promotion'] ?? ''}';
+  for (final m in g.generate_moves()) {
+    final promo = m.promotion?.name;
+    final uci = '${m.fromAlgebraic}${m.toAlgebraic}${promo ?? ''}';
     final h = ch.Chess.fromFEN(fen);
-    h.move({'from': mm['from'], 'to': mm['to'], if (mm['promotion'] != null) 'promotion': mm['promotion']});
+    h.move({'from': m.fromAlgebraic, 'to': m.toAlgebraic, if (promo != null) 'promotion': promo});
     scored.add((uci, diffCount(colorsOfGame(h), seen)));
   }
   if (scored.isEmpty) return null;
