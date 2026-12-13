@@ -33,6 +33,8 @@ dependencies:
   # ---- плагины ----
   # Шахматы
   chess: ^0.8.1
+  # Бот на экране (Windows): снимок экрана и мышка через системные библиотеки
+  ffi: ^2.1.0
   flutter_svg: ^2.0.10
   # Winter Music
   audioplayers: ^6.1.0

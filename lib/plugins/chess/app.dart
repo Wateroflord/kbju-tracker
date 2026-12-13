@@ -12,6 +12,8 @@ import 'camera.dart';
 import 'engine.dart';
 import 'lessons.dart';
 import 'online.dart';
+import 'screenbot/screen.dart';
+import 'screenbot/win_screen.dart';
 import '../chess4/app4.dart';
 import '../common/ui.dart';
 
@@ -173,6 +175,8 @@ class _MenuState extends State<Menu> {
                 tile(Icons.people_outline, 'Вдвоём на одном устройстве', 'С часами, доска может поворачиваться', () => go(const LocalSetup())),
                 tile(Icons.grid_4x4, 'Шахматы на четверых', '2 на 2 и каждый сам за себя: с ботами, подсказки, анализ за все 4 стороны', () => go(const Chess4Setup())),
                 tile(Icons.photo_camera_outlined, 'Камера: лучший ход', 'Наведи на настоящую доску — покажу зелёной стрелкой, куда ходить', () => go(const CameraHint())),
+                if (WinScreen.supported)
+                  tile(Icons.mouse_outlined, 'Бот на экране', 'Выдели доску в браузере или игре — Stockfish сам ходит мышкой (против ботов и в своих играх)', () => go(const ScreenBotScreen())),
                 tile(Icons.extension_outlined, 'Задачи', 'Мат в 1–3 хода, вилки, связки — ${Store.solved.length} решено', () => go(const PuzzleScreen())),
                 tile(Icons.school_outlined, 'Уроки', 'Правила и основы для начинающих — ${Store.lessonsDone.length} из ${lessons.length}', () => go(const LessonsScreen())),
                 tile(Icons.analytics_outlined, 'Мои партии и разбор', 'Ошибки, лучшие ходы, точность — ${Store.games.length} партий', () => go(const GamesScreen())),
